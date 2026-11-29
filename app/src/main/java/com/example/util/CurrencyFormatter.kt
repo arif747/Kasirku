@@ -4,6 +4,7 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionStatus
+import com.example.data.model.resolvePerItemDiscounts
 import com.google.firebase.Timestamp
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -18,8 +19,15 @@ private val rupiahSymbols = DecimalFormatSymbols(idLocale).apply {
 }
 private val rupiahFormatter = DecimalFormat("#,###", rupiahSymbols)
 private val dateTimeFormatter = SimpleDateFormat("dd MMM yyyy, HH:mm", idLocale)
+private val compactDateTimeFormatter = SimpleDateFormat("dd MMM yyyy HH:mm", idLocale)
 private val shortTimeFormatter = SimpleDateFormat("HH:mm", idLocale)
 private val receiptNumberDateFormatter = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+
+fun formatNumberId(amount: Long): String {
+    val prefix = if (amount < 0) "-" else ""
+    val absValue = kotlin.math.abs(amount)
+    return prefix + rupiahFormatter.format(absValue)
+}
 
 fun formatRupiah(amount: Long): String {
     val prefix = if (amount < 0) "-Rp " else "Rp "
@@ -30,6 +38,11 @@ fun formatRupiah(amount: Long): String {
 fun formatTimestamp(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: Date()
     return dateTimeFormatter.format(date)
+}
+
+fun formatReceiptDateTime(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: Date()
+    return compactDateTimeFormatter.format(date)
 }
 
 fun formatTimeOnly(timestamp: Timestamp?): String {
@@ -66,20 +79,26 @@ fun buildShareableReceiptText(
     if (tx.customerName.isNotBlank()) {
         appendLine("Plg   : ${tx.customerName}")
     }
-    if (TransactionStatus.fromCode(tx.status) == TransactionStatus.VOID) {
-        appendLine("STATUS: DIBATALKAN (VOID)")
+    when (TransactionStatus.fromCode(tx.status)) {
+        TransactionStatus.VOID -> appendLine("STATUS: DIBATALKAN (VOID)")
+        TransactionStatus.UNPAID -> appendLine("STATUS: BELUM DIBAYAR (PIUTANG)")
+        TransactionStatus.COMPLETED -> Unit
     }
     appendLine("--------------------------------")
-    tx.items.forEach { item ->
+    val perItemDiscounts = tx.resolvePerItemDiscounts()
+    tx.items.forEachIndexed { idx, item ->
+        val itemDisc = perItemDiscounts.getOrElse(idx) { 0L }
+        val itemNet = (item.subtotal - itemDisc).coerceAtLeast(0L)
         appendLine(item.name)
         appendLine("  ${item.quantity} x ${formatRupiah(item.unitPrice)} = ${formatRupiah(item.subtotal)}")
+        if (itemDisc > 0L) {
+            appendLine("  Diskon: -${formatRupiah(itemDisc)} -> ${formatRupiah(itemNet)}")
+        }
     }
     appendLine("--------------------------------")
-    appendLine("Subtotal   : ${formatRupiah(tx.subtotal)}")
-    if (tx.discountAmount > 0L) {
-        appendLine("Diskon     : -${formatRupiah(tx.discountAmount)}")
-    }
     if (tx.taxAmount > 0L) {
+        val afterDisc = (tx.subtotal - tx.discountAmount).coerceAtLeast(0L)
+        appendLine("Subtotal   : ${formatRupiah(afterDisc)}")
         appendLine("Pajak/PPN  : ${formatRupiah(tx.taxAmount)}")
     }
     appendLine("TOTAL      : ${formatRupiah(tx.totalAmount)}")

@@ -1,4 +1,7 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.awt.AWTEvent
+import java.awt.EventQueue
+import java.awt.Toolkit
 
 plugins {
   alias(libs.plugins.android.application)
@@ -13,7 +16,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.kasirku.posmka"
+    applicationId = "com.arifraider.kasirku.rxmpaz"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -107,18 +110,18 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  // implementation(libs.firebase.ai)
+  implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  // implementation(libs.firebase.appcheck.recaptcha)
-  // implementation(libs.firebase.appcheck.debug)
+  implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
-  // implementation(libs.moshi.kotlin)
+  implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
@@ -138,3 +141,38 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+private class KspPostDisposalEventQueue : EventQueue() {
+  override fun dispatchEvent(event: AWTEvent) {
+    try {
+      super.dispatchEvent(event)
+    } catch (e: NullPointerException) {
+      val fromKspIntellij = e.stackTrace.any { it.className.startsWith("ksp.com.intellij.") }
+      val isDisposedApp =
+        e.message?.contains("ApplicationManager.getApplication()") == true ||
+          e.stackTrace.any {
+            it.className == "ksp.com.intellij.openapi.fileEditor.FileDocumentManager"
+          }
+      if (!(fromKspIntellij && isDisposedApp)) {
+        throw e
+      }
+    }
+  }
+}
+
+tasks.withType(com.google.devtools.ksp.gradle.KspAATask::class.java).configureEach {
+  doFirst {
+    val props = System.getProperties()
+    synchronized(props) {
+      if (props.getProperty("kasirku.kspAwtGuardInstalled") != "true") {
+        props.setProperty("kasirku.kspAwtGuardInstalled", "true")
+        try {
+          Toolkit.getDefaultToolkit().systemEventQueue.push(KspPostDisposalEventQueue())
+        } catch (_: Throwable) {
+          // Ignore if AWT Toolkit is unavailable.
+        }
+      }
+    }
+  }
+}
+

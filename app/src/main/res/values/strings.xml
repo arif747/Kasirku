@@ -18,7 +18,7 @@
     <string name="nav_grosir">Grosir</string>
     <string name="nav_produk">Produk</string>
     <string name="nav_riwayat">Riwayat</string>
-    <string name="nav_toko">Toko</string>
+    <string name="nav_toko">Lainnya</string>
 
     <!-- POS Register -->
     <string name="pos_search_hint">Cari nama produk atau SKU…</string>
@@ -61,15 +61,22 @@
     <string name="checkout_change">Kembalian</string>
     <string name="checkout_insufficient_cash">Uang diterima kurang dari total tagihan</string>
     <string name="checkout_confirm_pay">Selesaikan Pembayaran</string>
+    <string name="checkout_confirm_unpaid">Simpan Belum Dibayar</string>
     <string name="checkout_qris_hint">Tunjukkan kode QRIS toko kepada pelanggan untuk dipindai.</string>
     <string name="checkout_transfer_hint">Pastikan bukti transfer telah diterima sebelum konfirmasi.</string>
+    <string name="checkout_unpaid_hint">Transaksi akan dicatat sebagai Belum Dibayar (Kasbon/Tempo). Disarankan mengisi Nama Pelanggan agar mudah dilacak.</string>
 
     <!-- Receipt -->
     <string name="receipt_title">Struk Digital</string>
-    <string name="receipt_share">Bagikan Struk</string>
+    <string name="receipt_print_invoice">Cetak Invoice</string>
+    <string name="receipt_share">Bagikan</string>
     <string name="receipt_close">Selesai</string>
     <string name="receipt_void_badge">DIBATALKAN</string>
+    <string name="receipt_unpaid_badge">BELUM DIBAYAR</string>
+    <string name="receipt_settle_action">Tandai Lunas / Bayar Sekarang</string>
     <string name="receipt_void_action">Batalkan Transaksi</string>
+    <string name="receipt_print_unavailable">Fitur cetak tidak tersedia di tampilan ini.</string>
+    <string name="receipt_share_failed">Gagal menyiapkan gambar struk untuk dibagikan.</string>
 
     <!-- Products -->
     <string name="products_title">Katalog Produk</string>
@@ -80,6 +87,7 @@
     <string name="products_name_label">Nama Produk</string>
     <string name="products_category_label">Kategori</string>
     <string name="products_price_label">Harga Eceran (Rp)</string>
+    <string name="products_cost_price_label">Harga Modal (Rp)</string>
     <string name="products_wholesale_section">Pengaturan Harga Grosir (Opsional)</string>
     <string name="products_wholesale_price_label">Harga Grosir (Rp)</string>
     <string name="products_wholesale_min_qty_label">Min. Beli Grosir</string>
@@ -89,19 +97,93 @@
     <string name="products_sku_label">Kode SKU / Barcode (Opsional)</string>
     <string name="products_track_stock_label">Lacak &amp; kurangi stok otomatis</string>
     <string name="products_save">Simpan Produk</string>
+    <string name="products_category_presets_label">Pilihan Kategori (ketuk Edit untuk ubah)</string>
+    <string name="products_category_edit">Edit</string>
+    <string name="products_category_done">Selesai</string>
+    <string name="products_category_add">+ Kategori</string>
+    <string name="products_category_add_title">Tambah Pilihan Kategori</string>
+    <string name="products_category_rename_title">Ubah Nama Kategori</string>
+    <string name="products_category_name_hint">Nama kategori</string>
+    <string name="products_category_reset">Reset</string>
     <string name="products_delete_confirm_title">Hapus Produk?</string>
     <string name="products_delete_confirm_desc">Produk yang dihapus tidak lagi muncul di kasir. Transaksi lama tetap tersimpan.</string>
 
-    <!-- History -->
+    <!-- History & Reports -->
     <string name="history_title">Riwayat &amp; Laporan</string>
+    <string name="history_tab_transactions">Riwayat</string>
+    <string name="history_tab_reports">Laporan Keuangan</string>
     <string name="history_today_revenue">Omzet Hari Ini</string>
     <string name="history_today_tx">Transaksi Hari Ini</string>
     <string name="history_avg_order">Rata-rata</string>
+    <string name="history_unpaid_banner">Total Belum Dibayar (%1$d): %2$s</string>
     <string name="history_empty_title">Belum Ada Transaksi</string>
     <string name="history_empty_desc">Transaksi yang selesai di layar Kasir atau Grosir akan langsung muncul di sini.</string>
+    <string name="history_clear_all">Bersihkan</string>
+    <string name="history_clear_confirm_title">Bersihkan Semua Riwayat?</string>
+    <string name="history_clear_confirm_desc">Semua riwayat transaksi akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.</string>
+    <string name="report_print_pdf">Cetak Laporan</string>
+    <string name="report_share_summary">Bagikan Ringkasan</string>
+    <string name="report_net_revenue">Omzet Bersih</string>
+    <string name="report_gross_sales">Penjualan Kotor</string>
+    <string name="report_total_discount">Total Diskon</string>
+    <string name="report_total_tax">Total Pajak / PPN</string>
+    <string name="report_cogs">Modal Produk (HPP)</string>
+    <string name="report_gross_profit">Laba Kotor</string>
+    <string name="report_expenses">Total Pengeluaran</string>
+    <string name="report_net_profit">Laba Bersih</string>
+    <string name="report_unpaid_summary">Belum Dibayar (Piutang)</string>
+    <string name="report_void_summary">Dibatalkan (VOID)</string>
+    <string name="report_trend_title">Grafik Tren Pendapatan</string>
+    <string name="report_payment_breakdown">Rincian Metode Pembayaran</string>
+    <string name="report_mode_breakdown">Eceran vs Grosir</string>
+    <string name="report_top_products">Produk Terlaris Periode Ini</string>
+    <string name="report_empty_period">Belum ada transaksi selesai pada periode ini.</string>
+
+    <!-- Other Menu & Expenses -->
+    <string name="other_menu_title">Menu Lainnya</string>
+    <string name="other_menu_expenses">Pengeluaran</string>
+    <string name="other_menu_expenses_desc">Catat belanja stok, listrik, sewa &amp; operasional</string>
+    <string name="other_menu_reports">Laporan Laba Rugi</string>
+    <string name="other_menu_reports_desc">Omzet, HPP, laba kotor &amp; laba bersih</string>
+    <string name="other_menu_scan_resi">Scan Resi Otomatis</string>
+    <string name="other_menu_scan_resi_desc">Foto resi pengiriman atau struk belanja</string>
+    <string name="other_menu_printer">Printer Bluetooth</string>
+    <string name="expenses_title">Catat Pengeluaran</string>
+    <string name="expenses_today_total">Pengeluaran Hari Ini</string>
+    <string name="expenses_all_total">Total Pengeluaran</string>
+    <string name="expenses_add">Catat Pengeluaran</string>
+    <string name="expenses_edit">Edit Pengeluaran</string>
+    <string name="expenses_name_label">Nama Pengeluaran</string>
+    <string name="expenses_amount_label">Nominal (Rp)</string>
+    <string name="expenses_category_label">Kategori Pengeluaran</string>
+    <string name="expenses_note_label">Catatan (Opsional)</string>
+    <string name="expenses_save">Simpan Pengeluaran</string>
+    <string name="expenses_empty_title">Belum Ada Pengeluaran</string>
+    <string name="expenses_empty_desc">Catat biaya belanja modal, listrik, gaji, sewa, atau packing agar Laba Bersih di laporan keuangan akurat.</string>
+    <string name="expenses_clear_title">Bersihkan Semua Pengeluaran?</string>
+    <string name="expenses_clear_desc">Semua catatan pengeluaran akan dihapus permanen.</string>
+
+    <!-- Backup & Pemulihan Data -->
+    <string name="other_menu_backup">Backup &amp; Pemulihan Data</string>
+    <string name="other_menu_backup_desc">Ekspor atau pulihkan toko, produk, riwayat &amp; pengeluaran</string>
+    <string name="backup_section_title">Backup &amp; Pemulihan Data</string>
+    <string name="backup_never">Belum pernah membuat file backup.</string>
+    <string name="backup_last_saved">Backup terakhir: %1$s</string>
+    <string name="backup_export_file">Simpan Backup (.json)</string>
+    <string name="backup_share_file">Bagikan Backup</string>
+    <string name="backup_import_file">Pulihkan dari File (.json)</string>
+    <string name="backup_dialog_title">Backup &amp; Pemulihan Data</string>
+    <string name="backup_dialog_subtitle">Simpan salinan data toko, produk (termasuk harga modal &amp; grosir), riwayat transaksi, pengeluaran, dan kategori ke file .json atau kirim via WhatsApp/Drive.</string>
+    <string name="backup_restore_preview_title">Konfirmasi Pemulihan Data</string>
+    <string name="backup_restore_mode_label">Pilih Mode Pemulihan</string>
+    <string name="backup_restore_confirm">Pulihkan Sekarang</string>
+    <string name="backup_restore_replace_warning">Perhatian: Mode Timpa Semua akan menghapus data produk, riwayat transaksi, dan pengeluaran yang ada saat ini sebelum memasukkan isi backup.</string>
 
     <!-- Store Settings -->
-    <string name="store_title">Pengaturan Toko</string>
+    <string name="store_title">Lainnya &amp; Pengaturan Toko</string>
+    <string name="store_theme_section">Tema &amp; Tampilan Aplikasi</string>
+    <string name="store_theme_mode_label">Mode Cahaya</string>
+    <string name="store_theme_palette_label">Palet Warna</string>
     <string name="store_name_label">Nama Toko / Usaha</string>
     <string name="store_address_label">Alamat Toko</string>
     <string name="store_phone_label">No. Telepon / WhatsApp</string>
@@ -112,6 +194,45 @@
     <string name="store_switch_to_google">Masuk / Hubungkan Akun Google</string>
     <string name="store_local_mode_title">Mode Lokal (Tanpa Akun Google)</string>
     <string name="store_local_mode_desc">Data disimpan di perangkat ini. Masuk dengan Google untuk sinkronisasi cloud.</string>
+    <string name="store_creator_label">Pembuat Aplikasi</string>
+    <string name="store_creator_name">@Arif_Raider</string>
+
+    <!-- Scan Resi -->
+    <string name="scan_resi_button">Scan Resi</string>
+    <string name="scan_resi_title">Scan Resi Otomatis</string>
+    <string name="scan_resi_subtitle">Foto resi pengiriman atau struk belanja agar item, nominal, dan nomor resi tercatat otomatis di KasirKu.</string>
+    <string name="scan_resi_camera">Foto Kamera</string>
+    <string name="scan_resi_gallery">Pilih Galeri</string>
+    <string name="scan_resi_camera_denied">Izin kamera ditolak. Aktifkan izin kamera atau gunakan Pilih Galeri untuk memindai resi.</string>
+    <string name="scan_resi_scanning">Membaca resi &amp; mengekstrak transaksi…</string>
+    <string name="scan_resi_record_now">Catat Otomatis</string>
+    <string name="scan_resi_to_cart">Ke Keranjang</string>
+    <string name="scan_resi_add_row">Tambah Baris</string>
+
+    <!-- Bluetooth Thermal Printer -->
+    <string name="printer_section_title">Printer Termal Bluetooth</string>
+    <string name="printer_status_connected">Terhubung ke %1$s</string>
+    <string name="printer_status_saved">Tersimpan: %1$s (siap dihubungkan)</string>
+    <string name="printer_status_disconnected">Belum ada printer termal terhubung</string>
+    <string name="printer_status_connecting">Menghubungkan ke %1$s…</string>
+    <string name="printer_paper_width_label">Ukuran Kertas Termal</string>
+    <string name="printer_auto_cut_label">Potong kertas otomatis (Auto-Cut)</string>
+    <string name="printer_choose_device">Pilih Printer</string>
+    <string name="printer_test_print">Tes Cetak</string>
+    <string name="printer_disconnect">Putuskan</string>
+    <string name="printer_open_bt_settings">Pengaturan BT HP</string>
+    <string name="printer_dialog_title">Koneksi Printer Bluetooth</string>
+    <string name="printer_dialog_subtitle">Pilih printer termal 58mm atau 80mm yang sudah dipasangkan (paired) atau pindai perangkat terdekat.</string>
+    <string name="printer_permission_required">Izin Bluetooth diperlukan untuk melihat daftar dan menghubungkan ke printer termal.</string>
+    <string name="printer_grant_permission">Izinkan Bluetooth</string>
+    <string name="printer_bt_disabled">Bluetooth perangkat sedang nonaktif. Aktifkan Bluetooth terlebih dahulu.</string>
+    <string name="printer_enable_bt">Aktifkan Bluetooth</string>
+    <string name="printer_scan_nearby">Cari Perangkat</string>
+    <string name="printer_scanning">Memindai…</string>
+    <string name="printer_paired_header">Perangkat Terpasang (Paired)</string>
+    <string name="printer_discovered_header">Perangkat Ditemukan</string>
+    <string name="printer_empty_paired">Belum ada perangkat Bluetooth terpasang. Tekan Cari Perangkat atau pasangkan lewat Pengaturan BT HP.</string>
+    <string name="printer_print_thermal">Cetak Struk Termal</string>
 
     <!-- Common -->
     <string name="common_cancel">Batal</string>

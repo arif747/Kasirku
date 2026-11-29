@@ -303,11 +303,145 @@ test("Transactions: create COMPLETED with saleMode, void once, terminal state lo
     })
   );
 
-  // Delete transaction is strictly prohibited
-  await assertFails(txRef.delete());
+  // Delete transaction is denied for non-owner and allowed for owner
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_001").delete()
+  );
+  await assertSucceeds(txRef.delete());
 
   // Cross-user isolation
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("transactions").get()
   );
+});
+
+test("Transactions: create UNPAID, settle UNPAID -> COMPLETED, and reject invalid transitions", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const unpaidRef = aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_unpaid");
+
+  await assertSucceeds(
+    unpaidRef.set({
+      userId: ALICE_UID,
+      receiptNumber: "INV-20261118-009",
+      customerName: "Pak Joko",
+      saleMode: "RETAIL",
+      items: [
+        {
+          productId: "prod_1",
+          name: "Es Kopi Susu",
+          unitPrice: 18000,
+          quantity: 2,
+          subtotal: 36000,
+        },
+      ],
+      itemCount: 2,
+      subtotal: 36000,
+      discountAmount: 0,
+      taxAmount: 0,
+      totalAmount: 36000,
+      paymentMethod: "UNPAID",
+      cashReceived: 0,
+      changeAmount: 0,
+      status: "UNPAID",
+      note: "Kasbon bayar besok",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Settle UNPAID -> COMPLETED with CASH succeeds
+  await assertSucceeds(
+    unpaidRef.update({
+      status: "COMPLETED",
+      paymentMethod: "CASH",
+      cashReceived: 50000,
+      changeAmount: 14000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Cannot revert COMPLETED back to UNPAID
+  await assertFails(
+    unpaidRef.update({
+      status: "UNPAID",
+      paymentMethod: "UNPAID",
+      cashReceived: 0,
+      changeAmount: 0,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Products costPrice and Expenses: owner CRUD, validation, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  // Product with costPrice
+  const prodCostRef = aliceDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_cost");
+  await assertSucceeds(
+    prodCostRef.set({
+      userId: ALICE_UID,
+      name: "Beras 5kg",
+      category: "Sembako",
+      price: 75000,
+      costPrice: 62000,
+      stock: 20,
+      trackStock: true,
+      unit: "karung",
+      sku: "BRS-5",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    prodCostRef.update({
+      costPrice: 64000,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Expense create, list, update, delete
+  const expRef = aliceDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_1");
+  await assertSucceeds(
+    expRef.set({
+      userId: ALICE_UID,
+      title: "Token Listrik Toko",
+      category: "UTILITY",
+      amount: 150000,
+      note: "Listrik bulan November",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("expenses").get()
+  );
+  await assertSucceeds(
+    expRef.update({
+      amount: 175000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject invalid expense category or zero amount
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_bad").set({
+      userId: ALICE_UID,
+      title: "Salah",
+      category: "INVALID",
+      amount: 0,
+      note: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Cross-user isolation
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("expenses").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_1").delete());
+
+  // Owner delete succeeds
+  await assertSucceeds(expRef.delete());
 });

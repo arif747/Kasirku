@@ -72,6 +72,10 @@
           "type": "integer",
           "description": "Retail unit price in IDR (Rupiah)."
         },
+        "costPrice": {
+          "type": "integer",
+          "description": "Optional unit cost / purchase price in IDR (0 if unset)."
+        },
         "wholesalePrice": {
           "type": "integer",
           "description": "Optional wholesale unit price in IDR (0 if disabled)."
@@ -172,8 +176,8 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["CASH", "QRIS", "TRANSFER"],
-          "description": "Payment method used."
+          "enum": ["CASH", "QRIS", "TRANSFER", "UNPAID"],
+          "description": "Payment method used or UNPAID for unpaid/kasbon orders."
         },
         "cashReceived": {
           "type": "integer",
@@ -185,7 +189,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["COMPLETED", "VOID"],
+          "enum": ["COMPLETED", "UNPAID", "VOID"],
           "description": "Transaction lifecycle status."
         },
         "note": {
@@ -221,6 +225,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational or stock purchase expense recorded by the merchant.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the store owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Expense title or description."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["STOCK", "UTILITY", "SALARY", "RENT", "OPERATIONAL", "OTHER"],
+          "description": "Expense category code."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Expense amount in IDR."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional expense note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "category",
+        "amount",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -235,6 +286,10 @@
     "/users/{userId}/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/Transaction" },
       "description": "POS sale transactions and digital receipts."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operational expenses recorded by the merchant."
     }
   }
 }

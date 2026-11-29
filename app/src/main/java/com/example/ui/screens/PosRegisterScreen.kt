@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingBag
@@ -45,6 +46,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -101,6 +103,7 @@ fun PosRegisterScreen(
     onRemoveFromCart: (String) -> Unit,
     onClearCart: () -> Unit,
     onDiscountChange: (Long) -> Unit,
+    onItemDiscountChange: (String, Long) -> Unit,
     onCustomerNameChange: (String) -> Unit,
     onNoteChange: (String) -> Unit,
     onPaymentMethodChange: (PaymentMethod) -> Unit,
@@ -109,6 +112,7 @@ fun PosRegisterScreen(
     onConfirmPay: () -> Unit,
     onSeedStarterProducts: () -> Unit,
     onNavigateToProducts: () -> Unit,
+    onOpenScanResi: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showCheckoutSheet by remember { mutableStateOf(false) }
@@ -154,18 +158,35 @@ fun PosRegisterScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        OutlinedButton(
-                            onClick = { showCustomItemDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("custom_item_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.pos_custom_item))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = onOpenScanResi,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("scan_resi_pos_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DocumentScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.scan_resi_button))
+                            }
+                            OutlinedButton(
+                                onClick = { showCustomItemDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("custom_item_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.pos_custom_item))
+                            }
                         }
                     }
 
@@ -399,6 +420,7 @@ fun PosRegisterScreen(
                         onRemove = onRemoveFromCart,
                         onClearCart = onClearCart,
                         onDiscountChange = onDiscountChange,
+                        onItemDiscountChange = onItemDiscountChange,
                         onCustomerNameChange = onCustomerNameChange,
                         onNoteChange = onNoteChange,
                         onPaymentMethodChange = onPaymentMethodChange,
@@ -430,6 +452,7 @@ fun PosRegisterScreen(
                     showCheckoutSheet = false
                 },
                 onDiscountChange = onDiscountChange,
+                onItemDiscountChange = onItemDiscountChange,
                 onCustomerNameChange = onCustomerNameChange,
                 onNoteChange = onNoteChange,
                 onPaymentMethodChange = onPaymentMethodChange,

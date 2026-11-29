@@ -33,6 +33,7 @@ data class Product(
     val name: String = "",
     val category: String = "Umum",
     val price: Long = 0L,
+    val costPrice: Long = 0L,
     val wholesalePrice: Long = 0L,
     val wholesaleMinQty: Long = 0L,
     val wholesaleUnit: String = "",
@@ -55,12 +56,42 @@ data class TransactionItem(
     val unitPrice: Long = 0L,
     val quantity: Long = 1L,
     val subtotal: Long = 0L,
+    val discountAmount: Long = 0L,
+    val costPrice: Long = 0L,
+)
+
+enum class ExpenseCategory(val code: String, val label: String) {
+    STOCK("STOCK", "Belanja Stok"),
+    UTILITY("UTILITY", "Listrik & Air"),
+    SALARY("SALARY", "Gaji Karyawan"),
+    RENT("RENT", "Sewa Tempat"),
+    OPERATIONAL("OPERATIONAL", "Operasional & Packing"),
+    OTHER("OTHER", "Lainnya");
+
+    companion object {
+        fun fromCode(raw: String): ExpenseCategory =
+            entries.firstOrNull { it.code == raw } ?: OPERATIONAL
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Expense(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val category: String = ExpenseCategory.OPERATIONAL.code,
+    val amount: Long = 0L,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
 enum class PaymentMethod(val code: String, val label: String) {
     CASH("CASH", "Tunai"),
     QRIS("QRIS", "QRIS"),
-    TRANSFER("TRANSFER", "Transfer");
+    TRANSFER("TRANSFER", "Transfer"),
+    UNPAID("UNPAID", "Belum Bayar");
 
     companion object {
         fun fromCode(raw: String): PaymentMethod =
@@ -80,6 +111,7 @@ enum class SaleMode(val code: String, val label: String) {
 
 enum class TransactionStatus(val code: String, val label: String) {
     COMPLETED("COMPLETED", "Selesai"),
+    UNPAID("UNPAID", "Belum Dibayar"),
     VOID("VOID", "Dibatalkan");
 
     companion object {
@@ -111,6 +143,45 @@ data class PosTransaction(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+fun PosTransaction.resolvePerItemDiscounts(): List<Long> {
+    if (items.isEmpty()) return emptyList()
+    val explicit = items.map { item ->
+        item.discountAmount.coerceIn(0L, item.subtotal.coerceAtLeast(0L))
+    }
+    val explicitSum = explicit.sum()
+    val effectiveTotalDiscount = discountAmount.coerceAtLeast(explicitSum)
+    val remaining = (effectiveTotalDiscount - explicitSum).coerceAtLeast(0L)
+    if (remaining == 0L) return explicit
+
+    val capacities = items.mapIndexed { idx, item ->
+        (item.subtotal - explicit[idx]).coerceAtLeast(0L)
+    }
+    val totalCapacity = capacities.sum()
+    if (totalCapacity <= 0L) return explicit
+
+    val result = explicit.toMutableList()
+    var distributed = 0L
+    for (i in result.indices) {
+        val share = ((remaining * capacities[i]) / totalCapacity).coerceAtMost(capacities[i])
+        result[i] += share
+        distributed += share
+    }
+    var leftover = remaining - distributed
+    if (leftover > 0L) {
+        val order = result.indices.sortedByDescending { (items[it].subtotal - result[it]).coerceAtLeast(0L) }
+        for (i in order) {
+            if (leftover <= 0L) break
+            val room = (items[i].subtotal - result[i]).coerceAtLeast(0L)
+            if (room > 0L) {
+                val add = minOf(leftover, room)
+                result[i] += add
+                leftover -= add
+            }
+        }
+    }
+    return result
+}
+
 data class CartItem(
     val productId: String,
     val name: String,
@@ -123,6 +194,8 @@ data class CartItem(
     val unit: String,
     val trackStock: Boolean,
     val availableStock: Long,
+    val discountAmount: Long = 0L,
+    val costPrice: Long = 0L,
 ) {
     val wholesaleActive: Boolean
         get() = wholesalePrice > 0L && (forceWholesale || (wholesaleMinQty > 0L && quantity >= wholesaleMinQty))
@@ -132,6 +205,12 @@ data class CartItem(
 
     val subtotal: Long
         get() = unitPrice * quantity
+
+    val effectiveDiscount: Long
+        get() = discountAmount.coerceIn(0L, subtotal.coerceAtLeast(0L))
+
+    val netSubtotal: Long
+        get() = (subtotal - effectiveDiscount).coerceAtLeast(0L)
 
     val savingsAmount: Long
         get() = if (wholesaleActive && retailPrice > wholesalePrice) {

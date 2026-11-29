@@ -380,6 +380,13 @@ private fun ProductManageRow(
                         color = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (product.costPrice > 0L) {
+                    Text(
+                        text = "Modal: ${formatRupiah(product.costPrice)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (product.wholesalePrice > 0L) {
                     Text(
                         text = "Grosir: ${formatRupiah(product.wholesalePrice)} (Min. ${product.wholesaleMinQty.coerceAtLeast(1L)} ${product.unit})",

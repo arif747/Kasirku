@@ -26,7 +26,9 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +82,7 @@ fun CheckoutPanel(
     onRemove: (String) -> Unit,
     onClearCart: () -> Unit,
     onDiscountChange: (Long) -> Unit,
+    onItemDiscountChange: (String, Long) -> Unit = { _, _ -> },
     onCustomerNameChange: (String) -> Unit,
     onNoteChange: (String) -> Unit,
     onPaymentMethodChange: (PaymentMethod) -> Unit,
@@ -90,6 +93,7 @@ fun CheckoutPanel(
     var discountInput by remember(cart.discountAmount) {
         mutableStateOf(if (cart.discountAmount > 0L) cart.discountAmount.toString() else "")
     }
+    var editingDiscountItem by remember { mutableStateOf<CartItem?>(null) }
 
     val cashReceived = if (cart.paymentMethod == PaymentMethod.CASH) {
         cart.cashReceivedInput.toLongOrNull() ?: totalAmount
@@ -189,6 +193,7 @@ fun CheckoutPanel(
                         onIncrement = { onIncrement(item.productId) },
                         onDecrement = { onDecrement(item.productId) },
                         onRemove = { onRemove(item.productId) },
+                        onEditDiscount = { editingDiscountItem = item },
                     )
                 }
             }
@@ -246,9 +251,10 @@ fun CheckoutPanel(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PaymentMethod.entries.forEach { method ->
                     val selected = cart.paymentMethod == method
@@ -256,11 +262,12 @@ fun CheckoutPanel(
                         PaymentMethod.CASH -> Icons.Filled.Payments
                         PaymentMethod.QRIS -> Icons.Filled.QrCode2
                         PaymentMethod.TRANSFER -> Icons.Filled.AccountBalance
+                        PaymentMethod.UNPAID -> Icons.Filled.Schedule
                     }
                     FilterChip(
                         selected = selected,
                         onClick = { onPaymentMethodChange(method) },
-                        label = { Text(method.label) },
+                        label = { Text(method.label, maxLines = 1) },
                         leadingIcon = {
                             Icon(
                                 imageVector = icon,
@@ -269,12 +276,18 @@ fun CheckoutPanel(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedContainerColor = if (method == PaymentMethod.UNPAID) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            selectedLabelColor = if (method == PaymentMethod.UNPAID) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
                         ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("payment_method_${method.code.lowercase()}"),
+                        modifier = Modifier.testTag("payment_method_${method.code.lowercase()}"),
                     )
                 }
             }
@@ -345,6 +358,21 @@ fun CheckoutPanel(
                             text = stringResource(R.string.checkout_transfer_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+
+                PaymentMethod.UNPAID -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.checkout_unpaid_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(12.dp),
                         )
                     }
@@ -422,8 +450,16 @@ fun CheckoutPanel(
                 enabled = !cart.isProcessing && !isCashInsufficient && cart.items.isNotEmpty(),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = if (cart.paymentMethod == PaymentMethod.UNPAID) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    contentColor = if (cart.paymentMethod == PaymentMethod.UNPAID) {
+                        MaterialTheme.colorScheme.onTertiary
+                    } else {
+                        MaterialTheme.colorScheme.onPrimary
+                    },
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -438,18 +474,87 @@ fun CheckoutPanel(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Filled.CheckCircle,
+                        imageVector = if (cart.paymentMethod == PaymentMethod.UNPAID) {
+                            Icons.Filled.Schedule
+                        } else {
+                            Icons.Filled.CheckCircle
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
+                    val ctaPrefix = if (cart.paymentMethod == PaymentMethod.UNPAID) {
+                        stringResource(R.string.checkout_confirm_unpaid)
+                    } else {
+                        stringResource(R.string.checkout_confirm_pay)
+                    }
                     Text(
-                        text = "${stringResource(R.string.checkout_confirm_pay)} • ${formatRupiah(totalAmount)}",
+                        text = "$ctaPrefix • ${formatRupiah(totalAmount)}",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }
         }
+    }
+
+    val targetDiscountItem = editingDiscountItem
+    if (targetDiscountItem != null) {
+        var itemDiscText by remember(targetDiscountItem.productId) {
+            mutableStateOf(if (targetDiscountItem.discountAmount > 0L) targetDiscountItem.discountAmount.toString() else "")
+        }
+        AlertDialog(
+            onDismissRequest = { editingDiscountItem = null },
+            title = { Text("Diskon Item") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${targetDiscountItem.name} (${formatRupiah(targetDiscountItem.subtotal)})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    OutlinedTextField(
+                        value = itemDiscText,
+                        onValueChange = { raw -> itemDiscText = raw.filter(Char::isDigit).take(9) },
+                        label = { Text("Potongan Diskon (Rp)") },
+                        prefix = { Text("Rp ") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("item_discount_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amt = (itemDiscText.toLongOrNull() ?: 0L).coerceIn(0L, targetDiscountItem.subtotal)
+                        onItemDiscountChange(targetDiscountItem.productId, amt)
+                        editingDiscountItem = null
+                    },
+                    modifier = Modifier.testTag("confirm_item_discount_button"),
+                ) {
+                    Text(stringResource(R.string.common_confirm))
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (targetDiscountItem.discountAmount > 0L) {
+                        TextButton(
+                            onClick = {
+                                onItemDiscountChange(targetDiscountItem.productId, 0L)
+                                editingDiscountItem = null
+                            }
+                        ) {
+                            Text("Hapus", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { editingDiscountItem = null }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -459,6 +564,7 @@ private fun CartItemRow(
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
     onRemove: () -> Unit,
+    onEditDiscount: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -504,6 +610,25 @@ private fun CartItemRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                TextButton(
+                    onClick = onEditDiscount,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    modifier = Modifier.testTag("cart_item_discount_${item.productId}"),
+                ) {
+                    Text(
+                        text = if (item.effectiveDiscount > 0L) {
+                            "Diskon: -${formatRupiah(item.effectiveDiscount)} (ubah)"
+                        } else {
+                            "+ Diskon item"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.effectiveDiscount > 0L) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {

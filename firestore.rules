@@ -45,6 +45,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
              data.price is int && data.price >= 0 && data.price <= 1000000000 &&
+             (!('costPrice' in data) || (data.costPrice is int && data.costPrice >= 0 && data.costPrice <= 1000000000)) &&
              (!('wholesalePrice' in data) || (data.wholesalePrice is int && data.wholesalePrice >= 0 && data.wholesalePrice <= 1000000000)) &&
              (!('wholesaleMinQty' in data) || (data.wholesaleMinQty is int && data.wholesaleMinQty >= 0 && data.wholesaleMinQty <= 100000)) &&
              (!('wholesaleUnit' in data) || (data.wholesaleUnit is string && data.wholesaleUnit.size() <= 20)) &&
@@ -68,10 +69,20 @@ service cloud.firestore {
              data.discountAmount is int && data.discountAmount >= 0 && data.discountAmount <= 1000000000 &&
              data.taxAmount is int && data.taxAmount >= 0 && data.taxAmount <= 1000000000 &&
              data.totalAmount is int && data.totalAmount >= 0 && data.totalAmount <= 1000000000 &&
-             data.paymentMethod in ['CASH', 'QRIS', 'TRANSFER'] &&
+             data.paymentMethod in ['CASH', 'QRIS', 'TRANSFER', 'UNPAID'] &&
              data.cashReceived is int && data.cashReceived >= 0 && data.cashReceived <= 1000000000 &&
              data.changeAmount is int && data.changeAmount >= 0 && data.changeAmount <= 1000000000 &&
-             data.status in ['COMPLETED', 'VOID'] &&
+             data.status in ['COMPLETED', 'UNPAID', 'VOID'] &&
+             data.note is string && data.note.size() <= 150 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpense(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.category in ['STOCK', 'UTILITY', 'SALARY', 'RENT', 'OPERATIONAL', 'OTHER'] &&
+             data.amount is int && data.amount >= 1 && data.amount <= 1000000000 &&
              data.note is string && data.note.size() <= 150 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -105,7 +116,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(productId) &&
                          incoming().keys().hasAll(['userId', 'name', 'category', 'price', 'stock', 'trackStock', 'unit', 'sku', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'category', 'price', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'category', 'price', 'costPrice', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'createdAt', 'updatedAt']) &&
                          isValidProduct(incoming());
 
         allow update: if isOwner(userId) &&
@@ -113,8 +124,8 @@ service cloud.firestore {
                          isValidProduct(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt && (
-                           // Action: Edit product details (including wholesale tier)
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'updatedAt']) ||
+                           // Action: Edit product details (including cost price and wholesale tier)
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'costPrice', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'updatedAt']) ||
                            // Action: Adjust stock during checkout or restock
                            incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedAt'])
                          );
@@ -130,7 +141,10 @@ service cloud.firestore {
                          isValidId(transactionId) &&
                          incoming().keys().hasAll(['userId', 'receiptNumber', 'customerName', 'items', 'itemCount', 'subtotal', 'discountAmount', 'taxAmount', 'totalAmount', 'paymentMethod', 'cashReceived', 'changeAmount', 'status', 'note', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'receiptNumber', 'customerName', 'saleMode', 'items', 'itemCount', 'subtotal', 'discountAmount', 'taxAmount', 'totalAmount', 'paymentMethod', 'cashReceived', 'changeAmount', 'status', 'note', 'createdAt', 'updatedAt']) &&
-                         incoming().status == 'COMPLETED' &&
+                         (
+                           (incoming().status == 'COMPLETED' && incoming().paymentMethod in ['CASH', 'QRIS', 'TRANSFER']) ||
+                           (incoming().status == 'UNPAID' && incoming().paymentMethod == 'UNPAID')
+                         ) &&
                          isValidTransaction(incoming());
 
         allow update: if isOwner(userId) &&
@@ -138,12 +152,41 @@ service cloud.firestore {
                          isValidTransaction(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         existing().status != 'VOID' &&
-                         existing().status == 'COMPLETED' &&
-                         incoming().status == 'VOID' &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                         existing().status != 'VOID' && (
+                           (
+                             existing().status in ['COMPLETED', 'UNPAID'] &&
+                             incoming().status == 'VOID' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           ) ||
+                           (
+                             existing().status == 'UNPAID' &&
+                             incoming().status == 'COMPLETED' &&
+                             incoming().paymentMethod in ['CASH', 'QRIS', 'TRANSFER'] &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMethod', 'cashReceived', 'changeAmount', 'updatedAt'])
+                           )
+                         );
 
-        allow delete: if false;
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      match /expenses/{expenseId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(expenseId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidExpense(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         isValidExpense(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'amount', 'note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(expenseId);
       }
     }
   }

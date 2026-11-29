@@ -94,6 +94,7 @@ fun WholesaleScreen(
     onRemoveFromCart: (String) -> Unit,
     onClearCart: () -> Unit,
     onDiscountChange: (Long) -> Unit,
+    onItemDiscountChange: (String, Long) -> Unit,
     onCustomerNameChange: (String) -> Unit,
     onNoteChange: (String) -> Unit,
     onPaymentMethodChange: (PaymentMethod) -> Unit,
@@ -397,6 +398,7 @@ fun WholesaleScreen(
                         onRemove = onRemoveFromCart,
                         onClearCart = onClearCart,
                         onDiscountChange = onDiscountChange,
+                        onItemDiscountChange = onItemDiscountChange,
                         onCustomerNameChange = onCustomerNameChange,
                         onNoteChange = onNoteChange,
                         onPaymentMethodChange = onPaymentMethodChange,
@@ -428,6 +430,7 @@ fun WholesaleScreen(
                     showCheckoutSheet = false
                 },
                 onDiscountChange = onDiscountChange,
+                onItemDiscountChange = onItemDiscountChange,
                 onCustomerNameChange = onCustomerNameChange,
                 onNoteChange = onNoteChange,
                 onPaymentMethodChange = onPaymentMethodChange,

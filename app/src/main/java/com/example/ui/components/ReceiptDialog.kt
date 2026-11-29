@@ -1,6 +1,6 @@
 package com.example.ui.components
 
-import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,17 +15,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -50,23 +62,40 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionStatus
+import com.example.data.model.resolvePerItemDiscounts
+import com.example.printer.PrinterConnectionState
+import com.example.printer.PrinterSettings
 import com.example.ui.theme.MonoReceiptStyle
-import com.example.util.buildShareableReceiptText
+import com.example.util.ReceiptImageSharer
 import com.example.util.formatRupiah
 import com.example.util.formatTimestamp
+import com.example.util.printTransactionInvoice
+import kotlinx.coroutines.launch
 
 @Composable
 fun ReceiptDialog(
     transaction: PosTransaction,
     store: StoreProfile,
     allowVoid: Boolean,
+    printerSettings: PrinterSettings,
+    printerConnectionState: PrinterConnectionState,
+    isPrintingThermal: Boolean,
+    onPrintThermal: () -> Unit,
+    onOpenPrinterSettings: () -> Unit,
+    onSettleUnpaid: (PosTransaction, PaymentMethod, Long) -> Unit,
     onVoidTransaction: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val printUnavailableMsg = stringResource(R.string.receipt_print_unavailable)
+    val shareFailedMsg = stringResource(R.string.receipt_share_failed)
     var showVoidConfirm by remember { mutableStateOf(false) }
+    var showSettleDialog by remember { mutableStateOf(false) }
+    var isSharingImage by remember { mutableStateOf(false) }
     val status = TransactionStatus.fromCode(transaction.status)
     val isVoid = status == TransactionStatus.VOID
+    val isUnpaid = status == TransactionStatus.UNPAID
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -82,16 +111,32 @@ fun ReceiptDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(
-                    imageVector = if (isVoid) Icons.Filled.Block else Icons.Filled.CheckCircle,
+                    imageVector = when {
+                        isVoid -> Icons.Filled.Block
+                        isUnpaid -> Icons.Filled.Schedule
+                        else -> Icons.Filled.CheckCircle
+                    },
                     contentDescription = null,
-                    tint = if (isVoid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    tint = when {
+                        isVoid -> MaterialTheme.colorScheme.error
+                        isUnpaid -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(40.dp),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = if (isVoid) stringResource(R.string.receipt_void_badge) else stringResource(R.string.receipt_title),
+                    text = when {
+                        isVoid -> stringResource(R.string.receipt_void_badge)
+                        isUnpaid -> stringResource(R.string.receipt_unpaid_badge)
+                        else -> stringResource(R.string.receipt_title)
+                    },
                     style = MaterialTheme.typography.titleLarge,
-                    color = if (isVoid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        isVoid -> MaterialTheme.colorScheme.error
+                        isUnpaid -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -152,6 +197,13 @@ fun ReceiptDialog(
                             color = paperInk,
                         )
                     }
+                    if (isUnpaid) {
+                        Text(
+                            text = "Status: BELUM DIBAYAR",
+                            style = MonoReceiptStyle.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFFB45309),
+                        )
+                    }
                     if (transaction.customerName.isNotBlank()) {
                         Text(
                             text = "Plg: ${transaction.customerName}",
@@ -164,7 +216,10 @@ fun ReceiptDialog(
                     HorizontalDivider(color = paperInk.copy(alpha = 0.2f))
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    transaction.items.forEach { item ->
+                    val perItemDiscounts = remember(transaction) { transaction.resolvePerItemDiscounts() }
+                    transaction.items.forEachIndexed { idx, item ->
+                        val itemDisc = perItemDiscounts.getOrElse(idx) { 0L }
+                        val itemNet = (item.subtotal - itemDisc).coerceAtLeast(0L)
                         Text(
                             text = item.name,
                             style = MonoReceiptStyle.copy(fontWeight = FontWeight.Medium),
@@ -185,6 +240,23 @@ fun ReceiptDialog(
                                 color = paperInk,
                             )
                         }
+                        if (itemDisc > 0L) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "  Diskon -${formatRupiah(itemDisc)}",
+                                    style = MonoReceiptStyle,
+                                    color = Color(0xFFB45309),
+                                )
+                                Text(
+                                    text = formatRupiah(itemNet),
+                                    style = MonoReceiptStyle.copy(fontWeight = FontWeight.Medium),
+                                    color = paperInk,
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                     }
 
@@ -192,14 +264,12 @@ fun ReceiptDialog(
                     HorizontalDivider(color = paperInk.copy(alpha = 0.2f))
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    ReceiptLine("Subtotal", formatRupiah(transaction.subtotal), paperInk)
-                    if (transaction.discountAmount > 0L) {
-                        ReceiptLine("Diskon", "-${formatRupiah(transaction.discountAmount)}", paperInk)
-                    }
                     if (transaction.taxAmount > 0L) {
+                        val afterDisc = (transaction.subtotal - transaction.discountAmount).coerceAtLeast(0L)
+                        ReceiptLine("Subtotal", formatRupiah(afterDisc), paperInk)
                         ReceiptLine("Pajak/PPN", formatRupiah(transaction.taxAmount), paperInk)
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
                     ReceiptLine("TOTAL", formatRupiah(transaction.totalAmount), paperInk, bold = true)
                     ReceiptLine(
                         "Metode",
@@ -250,33 +320,158 @@ fun ReceiptDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                if (isUnpaid && transaction.id.isNotBlank()) {
+                    Button(
+                        onClick = { showSettleDialog = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settle_unpaid_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.receipt_settle_action))
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Button(
+                    onClick = {
+                        if (printerSettings.hasSavedPrinter) {
+                            onPrintThermal()
+                        } else {
+                            onOpenPrinterSettings()
+                        }
+                    },
+                    enabled = !isPrintingThermal,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("print_thermal_button"),
+                ) {
+                    if (isPrintingThermal) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (printerConnectionState is PrinterConnectionState.Connected) {
+                                Icons.Filled.BluetoothConnected
+                            } else {
+                                Icons.AutoMirrored.Filled.ReceiptLong
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val targetPrinter = (printerConnectionState as? PrinterConnectionState.Connected)?.device?.name
+                        ?: printerSettings.savedName.takeIf { it.isNotBlank() }
+                    Text(
+                        text = if (targetPrinter != null) {
+                            "${stringResource(R.string.printer_print_thermal)} ($targetPrinter)"
+                        } else {
+                            "${stringResource(R.string.printer_print_thermal)} (${stringResource(R.string.printer_choose_device)})"
+                        }
+                    )
+                }
+
+                if (printerConnectionState is PrinterConnectionState.Error) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        onClick = onOpenPrinterSettings,
+                        modifier = Modifier.testTag("receipt_fix_printer_button"),
+                    ) {
+                        Text(
+                            text = "${printerConnectionState.message} (${stringResource(R.string.printer_choose_device)})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                FilledTonalButton(
+                    onClick = {
+                        val started = printTransactionInvoice(context, transaction, store)
+                        if (!started) {
+                            Toast.makeText(context, printUnavailableMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("print_invoice_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Print,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.receipt_print_invoice))
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
+                        enabled = !isSharingImage,
                         onClick = {
-                            val shareText = buildShareableReceiptText(transaction, store)
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            scope.launch {
+                                isSharingImage = true
+                                val uriResult = ReceiptImageSharer.createReceiptImageUri(
+                                    context = context,
+                                    transaction = transaction,
+                                    store = store,
+                                )
+                                isSharingImage = false
+                                uriResult
+                                    .onSuccess { uri ->
+                                        ReceiptImageSharer.launchImageShareChooser(
+                                            context = context,
+                                            imageUri = uri,
+                                            receiptNumber = transaction.receiptNumber,
+                                        )
+                                    }
+                                    .onFailure {
+                                        Toast.makeText(context, shareFailedMsg, Toast.LENGTH_SHORT).show()
+                                    }
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "Bagikan Struk"))
                         },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("share_receipt_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        if (isSharingImage) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.receipt_share))
                     }
 
-                    Button(
+                    FilledTonalButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
@@ -300,6 +495,80 @@ fun ReceiptDialog(
                 }
             }
         }
+    }
+
+    if (showSettleDialog) {
+        var selectedMethod by remember { mutableStateOf(PaymentMethod.CASH) }
+        var cashInput by remember(transaction.id) { mutableStateOf(transaction.totalAmount.toString()) }
+        val cashAmount = cashInput.toLongOrNull() ?: 0L
+        val isValidSettle = selectedMethod != PaymentMethod.CASH || cashAmount >= transaction.totalAmount
+
+        AlertDialog(
+            onDismissRequest = { showSettleDialog = false },
+            title = { Text("Lunasi Transaksi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${transaction.receiptNumber} • Tagihan ${formatRupiah(transaction.totalAmount)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(PaymentMethod.CASH, PaymentMethod.QRIS, PaymentMethod.TRANSFER).forEach { method ->
+                            FilterChip(
+                                selected = selectedMethod == method,
+                                onClick = { selectedMethod = method },
+                                label = { Text(method.label) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (selectedMethod == PaymentMethod.CASH) {
+                        OutlinedTextField(
+                            value = cashInput,
+                            onValueChange = { cashInput = it.filter { ch -> ch.isDigit() }.take(12) },
+                            label = { Text(stringResource(R.string.checkout_cash_received)) },
+                            prefix = { Text("Rp ") },
+                            singleLine = true,
+                            isError = !isValidSettle,
+                            supportingText = if (!isValidSettle) {
+                                { Text(stringResource(R.string.checkout_insufficient_cash)) }
+                            } else {
+                                {
+                                    val change = (cashAmount - transaction.totalAmount).coerceAtLeast(0L)
+                                    Text("Kembalian: ${formatRupiah(change)}")
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settle_cash_input"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = isValidSettle,
+                    onClick = {
+                        showSettleDialog = false
+                        val paid = if (selectedMethod == PaymentMethod.CASH) cashAmount else transaction.totalAmount
+                        onSettleUnpaid(transaction, selectedMethod, paid)
+                    },
+                    modifier = Modifier.testTag("confirm_settle_button"),
+                ) {
+                    Text("Tandai Lunas")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSettleDialog = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
 
     if (showVoidConfirm) {

@@ -1,18 +1,32 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.FirebaseResiScannerService
+import com.example.data.ai.ResiScanUiState
+import com.example.data.ai.ResiScanner
+import com.example.data.ai.ScannedResiResult
 import com.example.data.model.CartItem
+import com.example.data.model.Expense
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.Product
 import com.example.data.model.SaleMode
 import com.example.data.model.StoreProfile
+import com.example.data.model.TransactionStatus
 import com.example.data.model.UiState
 import com.example.data.repository.PosDataSource
+import com.example.util.PosBackupBundle
+import com.example.util.PosBackupCodec
+import com.example.util.RestoreMode
+import com.example.util.RestoreResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +55,7 @@ data class CartUiState(
 class KasirViewModel(
     private val repository: PosDataSource,
     private val currentUserId: String,
+    private val resiScanner: ResiScanner = FirebaseResiScannerService(),
 ) : ViewModel() {
 
     val productsState: StateFlow<UiState<List<Product>>> =
@@ -72,6 +87,24 @@ class KasirViewModel(
                 val root = firestoreError ?: error
                 Log.w(TAG, "Error observing transactions", root)
                 emit(UiState.Error(root.localizedMessage ?: "Gagal memuat riwayat transaksi"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading,
+            )
+
+    val expensesState: StateFlow<UiState<List<Expense>>> =
+        repository.observeExpenses(currentUserId)
+            .map<List<Expense>, UiState<List<Expense>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                Log.w(TAG, "Error observing expenses", root)
+                emit(UiState.Error(root.localizedMessage ?: "Gagal memuat pengeluaran"))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -113,6 +146,11 @@ class KasirViewModel(
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private val _resiScanState = MutableStateFlow<ResiScanUiState>(ResiScanUiState.Idle)
+    val resiScanState: StateFlow<ResiScanUiState> = _resiScanState.asStateFlow()
+
+    private var activeScanJob: Job? = null
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
@@ -170,6 +208,7 @@ class KasirViewModel(
                     productId = product.id,
                     name = product.name,
                     retailPrice = product.price,
+                    costPrice = product.costPrice,
                     wholesalePrice = product.wholesalePrice,
                     wholesaleMinQty = product.wholesaleMinQty,
                     wholesaleUnit = product.wholesaleUnit,
@@ -259,6 +298,19 @@ class KasirViewModel(
         _cartState.update { it.copy(discountAmount = amount.coerceAtLeast(0L)) }
     }
 
+    fun updateItemDiscount(productId: String, amount: Long) {
+        _cartState.update { state ->
+            val updated = state.items.map { item ->
+                if (item.productId == productId) {
+                    item.copy(discountAmount = amount.coerceIn(0L, item.subtotal))
+                } else {
+                    item
+                }
+            }
+            state.copy(items = updated)
+        }
+    }
+
     fun updateCustomerName(name: String) {
         _cartState.update { it.copy(customerName = name.take(60)) }
     }
@@ -277,7 +329,8 @@ class KasirViewModel(
     }
 
     fun computeTotals(cart: CartUiState, store: StoreProfile): Triple<Long, Long, Long> {
-        val cleanDiscount = cart.discountAmount.coerceIn(0L, cart.subtotal)
+        val itemDiscounts = cart.items.sumOf { it.effectiveDiscount }
+        val cleanDiscount = (itemDiscounts + cart.discountAmount).coerceIn(0L, cart.subtotal)
         val afterDiscount = (cart.subtotal - cleanDiscount).coerceAtLeast(0L)
         val taxAmount = ((afterDiscount * store.taxPercent) / 100.0).toLong().coerceAtLeast(0L)
         val total = (afterDiscount + taxAmount).coerceAtLeast(0L)
@@ -290,10 +343,10 @@ class KasirViewModel(
 
         val store = storeProfileState.value
         val (cleanDiscount, taxAmount, totalAmount) = computeTotals(cart, store)
-        val cashReceived = if (cart.paymentMethod == PaymentMethod.CASH) {
-            cart.cashReceivedInput.toLongOrNull() ?: totalAmount
-        } else {
-            totalAmount
+        val cashReceived = when (cart.paymentMethod) {
+            PaymentMethod.CASH -> cart.cashReceivedInput.toLongOrNull() ?: totalAmount
+            PaymentMethod.UNPAID -> 0L
+            else -> totalAmount
         }
 
         if (cart.paymentMethod == PaymentMethod.CASH && cashReceived < totalAmount) {
@@ -386,6 +439,50 @@ class KasirViewModel(
         }
     }
 
+    fun settleUnpaidTransaction(
+        transaction: PosTransaction,
+        method: PaymentMethod,
+        cashReceived: Long,
+    ) {
+        if (method == PaymentMethod.UNPAID) {
+            _statusMessage.value = "Pilih Tunai, QRIS, atau Transfer untuk melunasi."
+            return
+        }
+        if (method == PaymentMethod.CASH && cashReceived < transaction.totalAmount) {
+            _statusMessage.value = "Uang diterima kurang dari total tagihan."
+            return
+        }
+        val paidAmount = if (method == PaymentMethod.CASH) cashReceived else transaction.totalAmount
+        val changeAmount = (paidAmount - transaction.totalAmount).coerceAtLeast(0L)
+
+        viewModelScope.launch {
+            val result = repository.settleUnpaidTransaction(
+                userId = currentUserId,
+                transactionId = transaction.id,
+                totalAmount = transaction.totalAmount,
+                paymentMethod = method,
+                cashReceived = paidAmount,
+            )
+            result.onSuccess {
+                _activeReceipt.update { current ->
+                    if (current?.id == transaction.id) {
+                        current.copy(
+                            status = TransactionStatus.COMPLETED.code,
+                            paymentMethod = method.code,
+                            cashReceived = paidAmount,
+                            changeAmount = changeAmount,
+                        )
+                    } else {
+                        current
+                    }
+                }
+                _statusMessage.value = "Transaksi ${transaction.receiptNumber} ditandai Lunas."
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal melunasi transaksi."
+            }
+        }
+    }
+
     fun voidTransaction(txId: String) {
         viewModelScope.launch {
             val result = repository.voidTransaction(currentUserId, txId)
@@ -396,6 +493,65 @@ class KasirViewModel(
                 _statusMessage.value = "Transaksi berhasil dibatalkan (VOID)."
             }.onFailure { err ->
                 _statusMessage.value = err.localizedMessage ?: "Gagal membatalkan transaksi."
+            }
+        }
+    }
+
+    fun clearTransactionHistory() {
+        if (_isSaving.value) return
+        _isSaving.value = true
+        viewModelScope.launch {
+            val result = repository.clearTransactionHistory(currentUserId)
+            _isSaving.value = false
+            result.onSuccess {
+                _activeReceipt.value = null
+                _statusMessage.value = "Semua riwayat transaksi berhasil dibersihkan."
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal membersihkan riwayat transaksi."
+            }
+        }
+    }
+
+    fun saveExpense(expense: Expense, onSaved: () -> Unit = {}) {
+        if (_isSaving.value) return
+        _isSaving.value = true
+        viewModelScope.launch {
+            val result = repository.saveExpense(currentUserId, expense)
+            _isSaving.value = false
+            result.onSuccess {
+                _statusMessage.value = if (expense.id.isBlank()) {
+                    "Pengeluaran \"${expense.title}\" dicatat."
+                } else {
+                    "Pengeluaran \"${expense.title}\" diperbarui."
+                }
+                onSaved()
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal menyimpan pengeluaran."
+            }
+        }
+    }
+
+    fun deleteExpense(expense: Expense) {
+        viewModelScope.launch {
+            val result = repository.deleteExpense(currentUserId, expense.id)
+            result.onSuccess {
+                _statusMessage.value = "Pengeluaran \"${expense.title}\" dihapus."
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal menghapus pengeluaran."
+            }
+        }
+    }
+
+    fun clearAllExpenses() {
+        if (_isSaving.value) return
+        _isSaving.value = true
+        viewModelScope.launch {
+            val result = repository.clearExpenses(currentUserId)
+            _isSaving.value = false
+            result.onSuccess {
+                _statusMessage.value = "Semua catatan pengeluaran dibersihkan."
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal membersihkan pengeluaran."
             }
         }
     }
@@ -412,6 +568,194 @@ class KasirViewModel(
                 _statusMessage.value = err.localizedMessage ?: "Gagal menyimpan pengaturan toko."
             }
         }
+    }
+
+    fun scanResiImage(context: Context, imageUri: Uri) {
+        activeScanJob?.cancel()
+        activeScanJob = viewModelScope.launch {
+            _resiScanState.value = ResiScanUiState.Scanning
+            var preparedBitmap: android.graphics.Bitmap? = null
+            try {
+                preparedBitmap = FirebaseResiScannerService.decodeAndPrepareBitmap(context, imageUri)
+                val parsed = resiScanner.scanResiBitmap(preparedBitmap)
+                _resiScanState.value = ResiScanUiState.Success(parsed)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Resi scanning timed out", e)
+                _resiScanState.value = ResiScanUiState.Error(
+                    "Waktu pemindaian habis (60 detik). Pastikan koneksi internet stabil dan coba lagi."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to scan resi image", e)
+                _resiScanState.value = ResiScanUiState.Error(
+                    e.localizedMessage ?: "Gagal membaca gambar resi."
+                )
+            } finally {
+                if (preparedBitmap != null && !preparedBitmap.isRecycled) {
+                    preparedBitmap.recycle()
+                }
+            }
+        }
+    }
+
+    fun clearResiScan() {
+        activeScanJob?.cancel()
+        activeScanJob = null
+        _resiScanState.value = ResiScanUiState.Idle
+    }
+
+    fun recordScannedResi(
+        scanned: ScannedResiResult,
+        onRecorded: () -> Unit = {},
+    ) {
+        if (_isSaving.value) return
+        val validItems = scanned.items.filter { it.name.trim().isNotEmpty() && it.quantity > 0L }
+        if (validItems.isEmpty()) {
+            _statusMessage.value = "Tambahkan minimal 1 item resi sebelum mencatat transaksi."
+            return
+        }
+
+        val cartItems = validItems.mapIndexed { idx, item ->
+            CartItem(
+                productId = "scan_${System.currentTimeMillis()}_$idx",
+                name = item.name.trim().take(80),
+                retailPrice = item.unitPrice.coerceAtLeast(0L),
+                quantity = item.quantity.coerceAtLeast(1L),
+                unit = "pcs",
+                trackStock = false,
+                availableStock = 9999L,
+            )
+        }
+        val cleanSubtotal = cartItems.sumOf { it.subtotal }
+        val cleanDiscount = scanned.discountAmount.coerceIn(0L, cleanSubtotal)
+        val cleanTax = scanned.taxAmount.coerceAtLeast(0L)
+        val totalAmount = (cleanSubtotal - cleanDiscount + cleanTax).coerceAtLeast(0L)
+        val cashReceived = when (scanned.paymentMethod) {
+            PaymentMethod.CASH -> scanned.cashReceived.coerceAtLeast(totalAmount)
+            PaymentMethod.UNPAID -> 0L
+            else -> totalAmount
+        }
+        val combinedNote = buildString {
+            if (scanned.note.isNotBlank()) append(scanned.note.trim())
+            if (scanned.receiptNumber.isNotBlank() && !scanned.note.contains(scanned.receiptNumber, ignoreCase = true)) {
+                if (isNotEmpty()) append(" • ")
+                append("Resi: ${scanned.receiptNumber.trim()}")
+            }
+        }.take(150)
+
+        _isSaving.value = true
+        viewModelScope.launch {
+            val result = repository.recordScannedTransaction(
+                userId = currentUserId,
+                receiptNumber = scanned.receiptNumber,
+                items = cartItems,
+                discountAmount = cleanDiscount,
+                taxAmount = cleanTax,
+                paymentMethod = scanned.paymentMethod,
+                saleMode = scanned.saleMode,
+                cashReceived = cashReceived,
+                customerName = scanned.customerName,
+                note = combinedNote,
+            )
+            _isSaving.value = false
+            result.onSuccess { tx ->
+                _resiScanState.value = ResiScanUiState.Idle
+                _activeReceipt.value = tx
+                _statusMessage.value = "Resi ${tx.receiptNumber} berhasil dicatat otomatis."
+                onRecorded()
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal mencatat transaksi resi."
+            }
+        }
+    }
+
+    fun loadScannedResiIntoCart(scanned: ScannedResiResult): Boolean {
+        val validItems = scanned.items.filter { it.name.trim().isNotEmpty() && it.quantity > 0L }
+        if (validItems.isEmpty()) {
+            _statusMessage.value = "Tidak ada item yang dapat dimasukkan ke keranjang."
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val mappedItems = validItems.mapIndexed { idx, item ->
+            CartItem(
+                productId = "scan_${now}_$idx",
+                name = item.name.trim().take(80),
+                retailPrice = item.unitPrice.coerceAtLeast(0L),
+                quantity = item.quantity.coerceAtLeast(1L),
+                unit = "pcs",
+                trackStock = false,
+                availableStock = 9999L,
+            )
+        }
+        val mergedNote = buildString {
+            if (scanned.receiptNumber.isNotBlank()) append("No. Resi: ${scanned.receiptNumber.trim()}")
+            if (scanned.note.isNotBlank()) {
+                if (isNotEmpty()) append(" • ")
+                append(scanned.note.trim())
+            }
+        }.take(150)
+
+        _cartState.update { current ->
+            val allItems = current.items + mappedItems
+            CartUiState(
+                items = allItems,
+                saleMode = scanned.saleMode,
+                discountAmount = (current.discountAmount + scanned.discountAmount).coerceAtLeast(0L),
+                customerName = scanned.customerName.ifBlank { current.customerName }.take(60),
+                note = mergedNote.ifBlank { current.note }.take(150),
+                paymentMethod = scanned.paymentMethod,
+                cashReceivedInput = if (scanned.cashReceived > 0L) scanned.cashReceived.toString() else "",
+            )
+        }
+        _resiScanState.value = ResiScanUiState.Idle
+        _statusMessage.value = "${mappedItems.size} item dari resi dimasukkan ke keranjang."
+        return true
+    }
+
+    fun buildCurrentBackupBundle(
+        isLocalMode: Boolean,
+        categoryPresets: List<String>,
+    ): PosBackupBundle {
+        val currentProducts = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val currentTransactions = (transactionsState.value as? UiState.Success)?.data.orEmpty()
+        val currentExpenses = (expensesState.value as? UiState.Success)?.data.orEmpty()
+        return PosBackupBundle(
+            schemaVersion = PosBackupCodec.CURRENT_SCHEMA_VERSION,
+            appName = PosBackupCodec.EXPECTED_APP_NAME,
+            exportedAtMillis = System.currentTimeMillis(),
+            sourceMode = if (isLocalMode) "LOCAL" else "CLOUD",
+            storeProfile = storeProfileState.value,
+            categoryPresets = categoryPresets,
+            products = currentProducts,
+            transactions = currentTransactions,
+            expenses = currentExpenses,
+        )
+    }
+
+    fun restoreFromBackup(
+        bundle: PosBackupBundle,
+        mode: RestoreMode,
+        onSuccess: (RestoreResult) -> Unit = {},
+    ) {
+        if (_isSaving.value) return
+        _isSaving.value = true
+        viewModelScope.launch {
+            val result = repository.restoreBackup(currentUserId, bundle, mode)
+            _isSaving.value = false
+            result.onSuccess { summary ->
+                _activeReceipt.value = null
+                _statusMessage.value = "Pemulihan selesai: ${summary.restoredProducts} produk, " +
+                    "${summary.restoredTransactions} transaksi, ${summary.restoredExpenses} pengeluaran."
+                onSuccess(summary)
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal memulihkan data backup."
+            }
+        }
+    }
+
+    fun showMessage(message: String) {
+        _statusMessage.value = message
     }
 
     fun clearMessage() {

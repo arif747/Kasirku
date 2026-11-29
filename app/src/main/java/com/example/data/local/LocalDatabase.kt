@@ -10,8 +10,12 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.CartItem
+import com.example.data.model.Expense
+import com.example.data.model.ExpenseCategory
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.Product
@@ -20,6 +24,10 @@ import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionItem
 import com.example.data.model.TransactionStatus
 import com.example.data.repository.PosDataSource
+import com.example.util.PosBackupBundle
+import com.example.util.PosBackupCodec
+import com.example.util.RestoreMode
+import com.example.util.RestoreResult
 import com.example.util.generateReceiptNumber
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
@@ -48,6 +56,7 @@ data class LocalProductEntity(
     val name: String,
     val category: String,
     val price: Long,
+    val costPrice: Long = 0L,
     val wholesalePrice: Long,
     val wholesaleMinQty: Long,
     val wholesaleUnit: String,
@@ -81,10 +90,25 @@ data class LocalTransactionEntity(
     val updatedAtMillis: Long,
 )
 
+@Entity(tableName = "local_expenses")
+data class LocalExpenseEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val title: String,
+    val category: String,
+    val amount: Long,
+    val note: String,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+)
+
 @Dao
 interface LocalStoreDao {
     @Query("SELECT * FROM local_store_profile WHERE userId = :userId LIMIT 1")
     fun observeProfile(userId: String): Flow<LocalStoreEntity?>
+
+    @Query("SELECT * FROM local_store_profile WHERE userId = :userId LIMIT 1")
+    suspend fun getProfileOnce(userId: String): LocalStoreEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProfile(entity: LocalStoreEntity)
@@ -104,6 +128,9 @@ interface LocalProductDao {
     @Query("DELETE FROM local_products WHERE id = :id AND userId = :userId")
     suspend fun deleteProduct(id: String, userId: String)
 
+    @Query("DELETE FROM local_products WHERE userId = :userId")
+    suspend fun clearProducts(userId: String)
+
     @Query("UPDATE local_products SET stock = :newStock, updatedAtMillis = :updatedAt WHERE id = :id AND userId = :userId")
     suspend fun updateStock(id: String, userId: String, newStock: Long, updatedAt: Long)
 }
@@ -116,23 +143,85 @@ interface LocalTransactionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(entity: LocalTransactionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<LocalTransactionEntity>)
+
     @Query("UPDATE local_transactions SET status = :status, updatedAtMillis = :updatedAt WHERE id = :id AND userId = :userId")
     suspend fun updateStatus(id: String, userId: String, status: String, updatedAt: Long)
+
+    @Query(
+        "UPDATE local_transactions SET status = :status, paymentMethod = :paymentMethod, " +
+            "cashReceived = :cashReceived, changeAmount = :changeAmount, updatedAtMillis = :updatedAt " +
+            "WHERE id = :id AND userId = :userId"
+    )
+    suspend fun settleTransaction(
+        id: String,
+        userId: String,
+        status: String,
+        paymentMethod: String,
+        cashReceived: Long,
+        changeAmount: Long,
+        updatedAt: Long,
+    )
+
+    @Query("DELETE FROM local_transactions WHERE userId = :userId")
+    suspend fun clearTransactions(userId: String)
+}
+
+@Dao
+interface LocalExpenseDao {
+    @Query("SELECT * FROM local_expenses WHERE userId = :userId ORDER BY createdAtMillis DESC")
+    fun observeExpenses(userId: String): Flow<List<LocalExpenseEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExpense(entity: LocalExpenseEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<LocalExpenseEntity>)
+
+    @Query("DELETE FROM local_expenses WHERE id = :id AND userId = :userId")
+    suspend fun deleteExpense(id: String, userId: String)
+
+    @Query("DELETE FROM local_expenses WHERE userId = :userId")
+    suspend fun clearExpenses(userId: String)
 }
 
 @Database(
-    entities = [LocalStoreEntity::class, LocalProductEntity::class, LocalTransactionEntity::class],
-    version = 1,
+    entities = [
+        LocalStoreEntity::class,
+        LocalProductEntity::class,
+        LocalTransactionEntity::class,
+        LocalExpenseEntity::class,
+    ],
+    version = 2,
     exportSchema = false,
 )
 abstract class KasirLocalDatabase : RoomDatabase() {
     abstract fun storeDao(): LocalStoreDao
     abstract fun productDao(): LocalProductDao
     abstract fun transactionDao(): LocalTransactionDao
+    abstract fun expenseDao(): LocalExpenseDao
 
     companion object {
         @Volatile
         private var instance: KasirLocalDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_products ADD COLUMN costPrice INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS local_expenses (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "userId TEXT NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "category TEXT NOT NULL, " +
+                        "amount INTEGER NOT NULL, " +
+                        "note TEXT NOT NULL, " +
+                        "createdAtMillis INTEGER NOT NULL, " +
+                        "updatedAtMillis INTEGER NOT NULL)"
+                )
+            }
+        }
 
         fun getInstance(context: Context): KasirLocalDatabase =
             instance ?: synchronized(this) {
@@ -140,7 +229,7 @@ abstract class KasirLocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     KasirLocalDatabase::class.java,
                     "kasirku_local.db",
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }
@@ -197,6 +286,7 @@ class LocalPosRepository(
                     name = e.name,
                     category = e.category,
                     price = e.price,
+                    costPrice = e.costPrice,
                     wholesalePrice = e.wholesalePrice,
                     wholesaleMinQty = e.wholesaleMinQty,
                     wholesaleUnit = e.wholesaleUnit,
@@ -223,6 +313,7 @@ class LocalPosRepository(
                     name = cleanName,
                     category = product.category.trim().ifBlank { "Umum" }.take(40),
                     price = product.price.coerceIn(0L, 1_000_000_000L),
+                    costPrice = product.costPrice.coerceIn(0L, 1_000_000_000L),
                     wholesalePrice = product.wholesalePrice.coerceIn(0L, 1_000_000_000L),
                     wholesaleMinQty = product.wholesaleMinQty.coerceIn(0L, 100_000L),
                     wholesaleUnit = product.wholesaleUnit.trim().take(20),
@@ -256,14 +347,14 @@ class LocalPosRepository(
         try {
             val now = System.currentTimeMillis()
             val starter = listOf(
-                Triple("Es Kopi Susu Aren", "Minuman", 18000L) to listOf(15000L, 10L, "cup", 40L, "pack"),
-                Triple("Americano Dingin", "Minuman", 15000L) to listOf(12500L, 10L, "cup", 35L, "pack"),
-                Triple("Matcha Latte", "Minuman", 22000L) to listOf(18500L, 6L, "cup", 25L, "pack"),
-                Triple("Teh Tarik Klasik", "Minuman", 12000L) to listOf(9500L, 12L, "cup", 50L, "lusin"),
-                Triple("Nasi Goreng Spesial", "Makanan", 28000L) to listOf(24000L, 5L, "porsi", 20L, "paket"),
-                Triple("Mie Goreng Jawa", "Makanan", 24000L) to listOf(20500L, 5L, "porsi", 20L, "paket"),
-                Triple("Roti Bakar Coklat Keju", "Snack", 16000L) to listOf(13500L, 5L, "porsi", 30L, "box"),
-                Triple("Air Mineral 600ml", "Minuman", 4000L) to listOf(2800L, 24L, "botol", 120L, "dus"),
+                Triple("Es Kopi Susu Aren", "Minuman", 18000L) to listOf(15000L, 10L, "cup", 40L, "pack", 10000L),
+                Triple("Americano Dingin", "Minuman", 15000L) to listOf(12500L, 10L, "cup", 35L, "pack", 8000L),
+                Triple("Matcha Latte", "Minuman", 22000L) to listOf(18500L, 6L, "cup", 25L, "pack", 13000L),
+                Triple("Teh Tarik Klasik", "Minuman", 12000L) to listOf(9500L, 12L, "cup", 50L, "lusin", 6500L),
+                Triple("Nasi Goreng Spesial", "Makanan", 28000L) to listOf(24000L, 5L, "porsi", 20L, "paket", 17000L),
+                Triple("Mie Goreng Jawa", "Makanan", 24000L) to listOf(20500L, 5L, "porsi", 20L, "paket", 14500L),
+                Triple("Roti Bakar Coklat Keju", "Snack", 16000L) to listOf(13500L, 5L, "porsi", 30L, "box", 9500L),
+                Triple("Air Mineral 600ml", "Minuman", 4000L) to listOf(2800L, 24L, "botol", 120L, "dus", 2200L),
             ).mapIndexed { index, (meta, extra) ->
                 LocalProductEntity(
                     id = UUID.randomUUID().toString(),
@@ -271,6 +362,7 @@ class LocalPosRepository(
                     name = meta.first,
                     category = meta.second,
                     price = meta.third,
+                    costPrice = extra[5] as Long,
                     wholesalePrice = extra[0] as Long,
                     wholesaleMinQty = extra[1] as Long,
                     wholesaleUnit = extra[4] as String,
@@ -333,27 +425,36 @@ class LocalPosRepository(
                 "Keranjang minimal 1 item dan maksimal 100 item."
             }
             val lineItems = cartItems.map { item ->
+                val lineSubtotal = (item.unitPrice * item.quantity).coerceAtLeast(0L)
+                val resolvedCost = item.costPrice.takeIf { it > 0L }
+                    ?: productsById[item.productId]?.costPrice
+                    ?: 0L
                 TransactionItem(
                     productId = item.productId,
                     name = item.name.take(80),
                     unitPrice = item.unitPrice.coerceAtLeast(0L),
+                    costPrice = resolvedCost.coerceAtLeast(0L),
                     quantity = item.quantity.coerceAtLeast(1L),
-                    subtotal = (item.unitPrice * item.quantity).coerceAtLeast(0L),
+                    subtotal = lineSubtotal,
+                    discountAmount = item.discountAmount.coerceIn(0L, lineSubtotal),
                 )
             }
             val itemCount = lineItems.sumOf { it.quantity }.coerceIn(1L, 10_000L)
             val subtotal = lineItems.sumOf { it.subtotal }.coerceIn(0L, 1_000_000_000L)
-            val cleanDiscount = discountAmount.coerceIn(0L, subtotal)
+            val itemDiscountSum = lineItems.sumOf { it.discountAmount }
+            val cleanDiscount = maxOf(discountAmount, itemDiscountSum).coerceIn(0L, subtotal)
             val afterDiscount = (subtotal - cleanDiscount).coerceAtLeast(0L)
             val cleanTax = taxAmount.coerceIn(0L, 1_000_000_000L)
             val totalAmount = (afterDiscount + cleanTax).coerceIn(0L, 1_000_000_000L)
 
-            val paidAmount = if (paymentMethod == PaymentMethod.CASH) {
-                cashReceived.coerceAtLeast(totalAmount)
-            } else {
-                totalAmount
+            val isUnpaid = paymentMethod == PaymentMethod.UNPAID
+            val paidAmount = when (paymentMethod) {
+                PaymentMethod.CASH -> cashReceived.coerceAtLeast(totalAmount)
+                PaymentMethod.UNPAID -> 0L
+                else -> totalAmount
             }
-            val changeAmount = (paidAmount - totalAmount).coerceAtLeast(0L)
+            val changeAmount = if (isUnpaid) 0L else (paidAmount - totalAmount).coerceAtLeast(0L)
+            val txStatus = if (isUnpaid) TransactionStatus.UNPAID.code else TransactionStatus.COMPLETED.code
             val now = System.currentTimeMillis()
             val txId = UUID.randomUUID().toString()
             val receiptNumber = generateReceiptNumber()
@@ -375,7 +476,7 @@ class LocalPosRepository(
                 paymentMethod = paymentMethod.code,
                 cashReceived = paidAmount,
                 changeAmount = changeAmount,
-                status = TransactionStatus.COMPLETED.code,
+                status = txStatus,
                 note = cleanNote,
                 createdAtMillis = now,
                 updatedAtMillis = now,
@@ -408,12 +509,146 @@ class LocalPosRepository(
                     paymentMethod = paymentMethod.code,
                     cashReceived = paidAmount,
                     changeAmount = changeAmount,
-                    status = TransactionStatus.COMPLETED.code,
+                    status = txStatus,
                     note = cleanNote,
                     createdAt = Timestamp(Date(now)),
                     updatedAt = Timestamp(Date(now)),
                 )
             )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override suspend fun recordScannedTransaction(
+        userId: String,
+        receiptNumber: String,
+        items: List<CartItem>,
+        discountAmount: Long,
+        taxAmount: Long,
+        paymentMethod: PaymentMethod,
+        saleMode: SaleMode,
+        cashReceived: Long,
+        customerName: String,
+        note: String,
+    ): Result<PosTransaction> =
+        try {
+            require(items.isNotEmpty() && items.size <= 100) {
+                "Minimal 1 item dan maksimal 100 item untuk dicatat."
+            }
+            val lineItems = items.map { item ->
+                val qty = item.quantity.coerceIn(1L, 10_000L)
+                val price = item.unitPrice.coerceIn(0L, 1_000_000_000L)
+                TransactionItem(
+                    productId = item.productId.ifBlank { "scan_${System.currentTimeMillis()}" },
+                    name = item.name.trim().ifBlank { "Item Resi" }.take(80),
+                    unitPrice = price,
+                    costPrice = item.costPrice.coerceAtLeast(0L),
+                    quantity = qty,
+                    subtotal = (price * qty).coerceIn(0L, 1_000_000_000L),
+                )
+            }
+            val itemCount = lineItems.sumOf { it.quantity }.coerceIn(1L, 10_000L)
+            val subtotal = lineItems.sumOf { it.subtotal }.coerceIn(0L, 1_000_000_000L)
+            val cleanDiscount = discountAmount.coerceIn(0L, subtotal)
+            val afterDiscount = (subtotal - cleanDiscount).coerceAtLeast(0L)
+            val cleanTax = taxAmount.coerceIn(0L, 1_000_000_000L)
+            val totalAmount = (afterDiscount + cleanTax).coerceIn(0L, 1_000_000_000L)
+
+            val isUnpaid = paymentMethod == PaymentMethod.UNPAID
+            val paidAmount = when (paymentMethod) {
+                PaymentMethod.CASH -> cashReceived.coerceAtLeast(totalAmount).coerceAtMost(1_000_000_000L)
+                PaymentMethod.UNPAID -> 0L
+                else -> totalAmount
+            }
+            val changeAmount = if (isUnpaid) 0L else (paidAmount - totalAmount).coerceIn(0L, 1_000_000_000L)
+            val txStatus = if (isUnpaid) TransactionStatus.UNPAID.code else TransactionStatus.COMPLETED.code
+            val now = System.currentTimeMillis()
+            val txId = UUID.randomUUID().toString()
+            val cleanReceiptNumber = receiptNumber.trim().take(40).ifBlank { generateReceiptNumber() }
+            val cleanCustomer = customerName.trim().take(60)
+            val cleanNote = note.trim().take(150)
+
+            val entity = LocalTransactionEntity(
+                id = txId,
+                userId = userId,
+                receiptNumber = cleanReceiptNumber,
+                customerName = cleanCustomer,
+                saleMode = saleMode.code,
+                itemsJson = encodeItemsJson(lineItems),
+                itemCount = itemCount,
+                subtotal = subtotal,
+                discountAmount = cleanDiscount,
+                taxAmount = cleanTax,
+                totalAmount = totalAmount,
+                paymentMethod = paymentMethod.code,
+                cashReceived = paidAmount,
+                changeAmount = changeAmount,
+                status = txStatus,
+                note = cleanNote,
+                createdAtMillis = now,
+                updatedAtMillis = now,
+            )
+
+            db.transactionDao().insertTransaction(entity)
+
+            Result.success(
+                PosTransaction(
+                    id = txId,
+                    userId = userId,
+                    receiptNumber = cleanReceiptNumber,
+                    customerName = cleanCustomer,
+                    saleMode = saleMode.code,
+                    items = lineItems,
+                    itemCount = itemCount,
+                    subtotal = subtotal,
+                    discountAmount = cleanDiscount,
+                    taxAmount = cleanTax,
+                    totalAmount = totalAmount,
+                    paymentMethod = paymentMethod.code,
+                    cashReceived = paidAmount,
+                    changeAmount = changeAmount,
+                    status = txStatus,
+                    note = cleanNote,
+                    createdAt = Timestamp(Date(now)),
+                    updatedAt = Timestamp(Date(now)),
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override suspend fun settleUnpaidTransaction(
+        userId: String,
+        transactionId: String,
+        totalAmount: Long,
+        paymentMethod: PaymentMethod,
+        cashReceived: Long,
+    ): Result<Unit> =
+        try {
+            require(transactionId.isNotBlank()) { "ID transaksi tidak valid." }
+            require(paymentMethod != PaymentMethod.UNPAID) {
+                "Pilih metode pembayaran lunas (Tunai, QRIS, atau Transfer)."
+            }
+            val paidAmount = if (paymentMethod == PaymentMethod.CASH) {
+                cashReceived.coerceAtLeast(totalAmount)
+            } else {
+                totalAmount
+            }
+            val changeAmount = (paidAmount - totalAmount).coerceAtLeast(0L)
+            db.transactionDao().settleTransaction(
+                id = transactionId,
+                userId = userId,
+                status = TransactionStatus.COMPLETED.code,
+                paymentMethod = paymentMethod.code,
+                cashReceived = paidAmount,
+                changeAmount = changeAmount,
+                updatedAt = System.currentTimeMillis(),
+            )
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -436,6 +671,195 @@ class LocalPosRepository(
             Result.failure(e)
         }
 
+    override suspend fun clearTransactionHistory(userId: String): Result<Unit> =
+        try {
+            db.transactionDao().clearTransactions(userId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override fun observeExpenses(userId: String): Flow<List<Expense>> =
+        db.expenseDao().observeExpenses(userId).map { list ->
+            list.map { e ->
+                Expense(
+                    id = e.id,
+                    userId = e.userId,
+                    title = e.title,
+                    category = e.category,
+                    amount = e.amount,
+                    note = e.note,
+                    createdAt = Timestamp(Date(e.createdAtMillis)),
+                    updatedAt = Timestamp(Date(e.updatedAtMillis)),
+                )
+            }
+        }
+
+    override suspend fun saveExpense(userId: String, expense: Expense): Result<Unit> =
+        try {
+            val cleanTitle = expense.title.trim().take(80)
+            require(cleanTitle.isNotEmpty()) { "Judul pengeluaran wajib diisi." }
+            require(expense.amount >= 1L) { "Nominal pengeluaran harus lebih dari Rp 0." }
+            val now = System.currentTimeMillis()
+            val id = expense.id.ifBlank { UUID.randomUUID().toString() }
+            val cleanCategory = ExpenseCategory.fromCode(expense.category).code
+            db.expenseDao().upsertExpense(
+                LocalExpenseEntity(
+                    id = id,
+                    userId = userId,
+                    title = cleanTitle,
+                    category = cleanCategory,
+                    amount = expense.amount.coerceIn(1L, 1_000_000_000L),
+                    note = expense.note.trim().take(150),
+                    createdAtMillis = expense.createdAt?.toDate()?.time ?: now,
+                    updatedAtMillis = now,
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override suspend fun deleteExpense(userId: String, expenseId: String): Result<Unit> =
+        try {
+            require(expenseId.isNotBlank()) { "ID pengeluaran tidak valid." }
+            db.expenseDao().deleteExpense(expenseId, userId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override suspend fun clearExpenses(userId: String): Result<Unit> =
+        try {
+            db.expenseDao().clearExpenses(userId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override suspend fun restoreBackup(
+        userId: String,
+        bundle: PosBackupBundle,
+        mode: RestoreMode,
+    ): Result<RestoreResult> =
+        try {
+            val now = System.currentTimeMillis()
+            val productEntities = bundle.products.mapIndexed { idx, p ->
+                val created = p.createdAt?.toDate()?.time ?: now
+                val updated = p.updatedAt?.toDate()?.time ?: created
+                LocalProductEntity(
+                    id = PosBackupCodec.normalizeDocumentId(p.id, "prd", idx),
+                    userId = userId,
+                    name = p.name.trim().take(80),
+                    category = p.category.trim().ifBlank { "Umum" }.take(40),
+                    price = p.price.coerceIn(0L, 1_000_000_000L),
+                    costPrice = p.costPrice.coerceIn(0L, 1_000_000_000L),
+                    wholesalePrice = p.wholesalePrice.coerceIn(0L, 1_000_000_000L),
+                    wholesaleMinQty = p.wholesaleMinQty.coerceIn(0L, 100_000L),
+                    wholesaleUnit = p.wholesaleUnit.trim().take(20),
+                    stock = p.stock.coerceIn(0L, 1_000_000L),
+                    trackStock = p.trackStock,
+                    unit = p.unit.trim().ifBlank { "pcs" }.take(20),
+                    sku = p.sku.trim().take(40),
+                    createdAtMillis = created,
+                    updatedAtMillis = updated,
+                )
+            }
+            val txEntities = bundle.transactions.mapIndexed { idx, tx ->
+                val created = tx.createdAt?.toDate()?.time ?: now
+                val updated = tx.updatedAt?.toDate()?.time ?: created
+                LocalTransactionEntity(
+                    id = PosBackupCodec.normalizeDocumentId(tx.id, "tx", idx),
+                    userId = userId,
+                    receiptNumber = tx.receiptNumber.trim().take(40).ifBlank { generateReceiptNumber() },
+                    customerName = tx.customerName.trim().take(60),
+                    saleMode = SaleMode.fromCode(tx.saleMode).code,
+                    itemsJson = encodeItemsJson(tx.items),
+                    itemCount = tx.itemCount.coerceIn(1L, 10_000L),
+                    subtotal = tx.subtotal.coerceIn(0L, 1_000_000_000L),
+                    discountAmount = tx.discountAmount.coerceIn(0L, 1_000_000_000L),
+                    taxAmount = tx.taxAmount.coerceIn(0L, 1_000_000_000L),
+                    totalAmount = tx.totalAmount.coerceIn(0L, 1_000_000_000L),
+                    paymentMethod = PaymentMethod.fromCode(tx.paymentMethod).code,
+                    cashReceived = tx.cashReceived.coerceIn(0L, 1_000_000_000L),
+                    changeAmount = tx.changeAmount.coerceIn(0L, 1_000_000_000L),
+                    status = TransactionStatus.fromCode(tx.status).code,
+                    note = tx.note.trim().take(150),
+                    createdAtMillis = created,
+                    updatedAtMillis = updated,
+                )
+            }
+            val expenseEntities = bundle.expenses.mapIndexed { idx, exp ->
+                val created = exp.createdAt?.toDate()?.time ?: now
+                val updated = exp.updatedAt?.toDate()?.time ?: created
+                LocalExpenseEntity(
+                    id = PosBackupCodec.normalizeDocumentId(exp.id, "exp", idx),
+                    userId = userId,
+                    title = exp.title.trim().take(80),
+                    category = ExpenseCategory.fromCode(exp.category).code,
+                    amount = exp.amount.coerceIn(1L, 1_000_000_000L),
+                    note = exp.note.trim().take(150),
+                    createdAtMillis = created,
+                    updatedAtMillis = updated,
+                )
+            }
+
+            db.withTransaction {
+                if (mode == RestoreMode.REPLACE) {
+                    db.productDao().clearProducts(userId)
+                    db.transactionDao().clearTransactions(userId)
+                    db.expenseDao().clearExpenses(userId)
+                }
+
+                val existingProfile = db.storeDao().getProfileOnce(userId)
+                if (mode == RestoreMode.REPLACE || existingProfile == null) {
+                    db.storeDao().upsertProfile(
+                        LocalStoreEntity(
+                            userId = userId,
+                            storeName = bundle.storeProfile.storeName.trim().ifBlank { "Toko KasirKu" }.take(60),
+                            address = bundle.storeProfile.address.trim().take(150),
+                            phone = bundle.storeProfile.phone.trim().take(30),
+                            receiptFooter = bundle.storeProfile.receiptFooter.trim().take(120),
+                            taxPercent = bundle.storeProfile.taxPercent.coerceIn(0.0, 30.0),
+                            updatedAtMillis = now,
+                        )
+                    )
+                }
+
+                if (productEntities.isNotEmpty()) {
+                    db.productDao().upsertAll(productEntities)
+                }
+                if (txEntities.isNotEmpty()) {
+                    db.transactionDao().insertAll(txEntities)
+                }
+                if (expenseEntities.isNotEmpty()) {
+                    db.expenseDao().upsertAll(expenseEntities)
+                }
+            }
+
+            Result.success(
+                RestoreResult(
+                    restoredProducts = productEntities.size,
+                    restoredTransactions = txEntities.size,
+                    restoredExpenses = expenseEntities.size,
+                    restoredCategoriesCount = bundle.categoryPresets.size,
+                    mode = mode,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
     private fun encodeItemsJson(items: List<TransactionItem>): String {
         val arr = JSONArray()
         items.forEach { item ->
@@ -444,8 +868,10 @@ class LocalPosRepository(
                     put("productId", item.productId)
                     put("name", item.name)
                     put("unitPrice", item.unitPrice)
+                    put("costPrice", item.costPrice)
                     put("quantity", item.quantity)
                     put("subtotal", item.subtotal)
+                    put("discountAmount", item.discountAmount)
                 }
             )
         }
@@ -460,8 +886,10 @@ class LocalPosRepository(
                 productId = obj.optString("productId", ""),
                 name = obj.optString("name", ""),
                 unitPrice = obj.optLong("unitPrice", 0L),
+                costPrice = obj.optLong("costPrice", 0L),
                 quantity = obj.optLong("quantity", 1L),
                 subtotal = obj.optLong("subtotal", 0L),
+                discountAmount = obj.optLong("discountAmount", 0L),
             )
         }
     }

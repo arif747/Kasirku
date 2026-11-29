@@ -4,18 +4,30 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -29,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.data.model.Product
+import com.example.util.CategoryPresetStore
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -46,11 +60,26 @@ fun ProductEditorDialog(
     onSave: (Product) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var quickCategories by remember { mutableStateOf(CategoryPresetStore.load(context)) }
+    var isEditingPresets by remember { mutableStateOf(false) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var renamingCategory by remember { mutableStateOf<String?>(null) }
+
     val isEditing = initialProduct != null && initialProduct.id.isNotBlank()
     var name by remember(initialProduct) { mutableStateOf(initialProduct?.name ?: "") }
-    var category by remember(initialProduct) { mutableStateOf(initialProduct?.category ?: "Minuman") }
+    var category by remember(initialProduct) {
+        mutableStateOf(
+            initialProduct?.category ?: quickCategories.firstOrNull().orEmpty().ifBlank { "Minuman" }
+        )
+    }
     var priceText by remember(initialProduct) {
         mutableStateOf(if (initialProduct != null && initialProduct.price > 0L) initialProduct.price.toString() else "")
+    }
+    var costPriceText by remember(initialProduct) {
+        mutableStateOf(
+            if (initialProduct != null && initialProduct.costPrice > 0L) initialProduct.costPrice.toString() else ""
+        )
     }
     var wholesalePriceText by remember(initialProduct) {
         mutableStateOf(
@@ -74,8 +103,6 @@ fun ProductEditorDialog(
     var sku by remember(initialProduct) { mutableStateOf(initialProduct?.sku ?: "") }
     var trackStock by remember(initialProduct) { mutableStateOf(initialProduct?.trackStock ?: true) }
     var validationError by remember { mutableStateOf<String?>(null) }
-
-    val quickCategories = listOf("Minuman", "Makanan", "Snack", "Sembako", "Lainnya")
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -115,6 +142,53 @@ fun ProductEditorDialog(
                         .testTag("product_category_input"),
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.products_category_presets_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isEditingPresets) {
+                        TextButton(
+                            onClick = {
+                                quickCategories = CategoryPresetStore.reset(context)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("reset_categories_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.products_category_reset),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { isEditingPresets = !isEditingPresets },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("toggle_edit_categories_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isEditingPresets) Icons.Filled.Check else Icons.Filled.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isEditingPresets) {
+                                stringResource(R.string.products_category_done)
+                            } else {
+                                stringResource(R.string.products_category_edit)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -122,8 +196,93 @@ fun ProductEditorDialog(
                     quickCategories.forEach { cat ->
                         FilterChip(
                             selected = category.equals(cat, ignoreCase = true),
-                            onClick = { category = cat },
+                            onClick = {
+                                if (isEditingPresets) {
+                                    renamingCategory = cat
+                                } else {
+                                    category = cat
+                                }
+                            },
+                            leadingIcon = if (isEditingPresets) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Ubah $cat",
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            } else null,
+                            trailingIcon = if (isEditingPresets && quickCategories.size > 1) {
+                                {
+                                    IconButton(
+                                        onClick = {
+                                            val updated = CategoryPresetStore.removeCategory(quickCategories, cat)
+                                            quickCategories = CategoryPresetStore.save(context, updated)
+                                            if (category.equals(cat, ignoreCase = true)) {
+                                                category = quickCategories.firstOrNull().orEmpty()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .testTag("delete_category_chip_$cat"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Hapus $cat",
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            } else null,
                             label = { Text(cat, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("category_chip_$cat"),
+                        )
+                    }
+
+                    val trimmedTyped = category.trim()
+                    if (!isEditingPresets &&
+                        trimmedTyped.isNotEmpty() &&
+                        quickCategories.none { it.equals(trimmedTyped, ignoreCase = true) }
+                    ) {
+                        AssistChip(
+                            onClick = {
+                                val updated = CategoryPresetStore.addCategory(quickCategories, trimmedTyped)
+                                quickCategories = CategoryPresetStore.save(context, updated)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "Simpan \"$trimmedTyped\"",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                            modifier = Modifier.testTag("save_typed_category_chip"),
+                        )
+                    }
+
+                    if (isEditingPresets) {
+                        AssistChip(
+                            onClick = { showAddCategoryDialog = true },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.products_category_add),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                            modifier = Modifier.testTag("add_category_preset_chip"),
                         )
                     }
                 }
@@ -153,6 +312,38 @@ fun ProductEditorDialog(
                             .testTag("product_unit_input"),
                     )
                 }
+
+                val parsedRetailForPreview = priceText.toLongOrNull() ?: 0L
+                val parsedCostForPreview = costPriceText.toLongOrNull() ?: 0L
+                val unitMargin = parsedRetailForPreview - parsedCostForPreview
+                val isNegativeMargin = parsedRetailForPreview > 0L && parsedCostForPreview > parsedRetailForPreview
+
+                OutlinedTextField(
+                    value = costPriceText,
+                    onValueChange = { costPriceText = it.filter(Char::isDigit).take(10) },
+                    label = { Text(stringResource(R.string.products_cost_price_label)) },
+                    prefix = { Text("Rp ") },
+                    singleLine = true,
+                    isError = isNegativeMargin,
+                    supportingText = if (parsedRetailForPreview > 0L && parsedCostForPreview > 0L) {
+                        {
+                            val pct = ((unitMargin.toDouble() / parsedRetailForPreview.toDouble()) * 100.0).toInt()
+                            val marginText = if (unitMargin >= 0L) {
+                                "Margin kotor: +${com.example.util.formatRupiah(unitMargin)} ($pct%)"
+                            } else {
+                                "Perhatian: Harga modal lebih besar dari harga jual!"
+                            }
+                            Text(
+                                text = marginText,
+                                color = if (isNegativeMargin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("product_cost_price_input"),
+                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -267,6 +458,7 @@ fun ProductEditorDialog(
                         onClick = {
                             val cleanName = name.trim()
                             val parsedPrice = priceText.toLongOrNull()
+                            val parsedCostPrice = costPriceText.toLongOrNull() ?: 0L
                             val parsedWholesalePrice = wholesalePriceText.toLongOrNull() ?: 0L
                             val parsedWholesaleMin = wholesaleMinQtyText.toLongOrNull() ?: 0L
                             val parsedStock = stockText.toLongOrNull() ?: 0L
@@ -282,6 +474,7 @@ fun ProductEditorDialog(
                                 name = cleanName,
                                 category = category.trim().ifBlank { "Umum" },
                                 price = parsedPrice,
+                                costPrice = parsedCostPrice.coerceAtLeast(0L),
                                 wholesalePrice = parsedWholesalePrice.coerceAtLeast(0L),
                                 wholesaleMinQty = if (parsedWholesalePrice > 0L) {
                                     parsedWholesaleMin.coerceAtLeast(1L)
@@ -302,4 +495,79 @@ fun ProductEditorDialog(
             }
         }
     }
+
+    if (showAddCategoryDialog) {
+        CategoryPresetNameDialog(
+            title = stringResource(R.string.products_category_add_title),
+            initialValue = "",
+            onConfirm = { newCat ->
+                val updated = CategoryPresetStore.addCategory(quickCategories, newCat)
+                quickCategories = CategoryPresetStore.save(context, updated)
+                category = newCat.trim().take(40)
+                showAddCategoryDialog = false
+            },
+            onDismiss = { showAddCategoryDialog = false },
+        )
+    }
+
+    val targetRename = renamingCategory
+    if (targetRename != null) {
+        CategoryPresetNameDialog(
+            title = stringResource(R.string.products_category_rename_title),
+            initialValue = targetRename,
+            onConfirm = { newCat ->
+                val cleanNew = newCat.trim().take(40)
+                if (cleanNew.isNotEmpty()) {
+                    val updated = CategoryPresetStore.renameCategory(quickCategories, targetRename, cleanNew)
+                    quickCategories = CategoryPresetStore.save(context, updated)
+                    if (category.equals(targetRename, ignoreCase = true)) {
+                        category = cleanNew
+                    }
+                }
+                renamingCategory = null
+            },
+            onDismiss = { renamingCategory = null },
+        )
+    }
+}
+
+@Composable
+private fun CategoryPresetNameDialog(
+    title: String,
+    initialValue: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember(initialValue) { mutableStateOf(initialValue) }
+    val valid = input.trim().isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it.take(40) },
+                label = { Text(stringResource(R.string.products_category_name_hint)) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("category_preset_name_input"),
+            )
+        },
+        confirmButton = {
+            Button(
+                enabled = valid,
+                onClick = { onConfirm(input.trim()) },
+                modifier = Modifier.testTag("confirm_category_preset_button"),
+            ) {
+                Text(stringResource(R.string.common_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
 }
