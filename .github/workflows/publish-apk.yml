@@ -8,6 +8,7 @@ on:
     paths:
       - 'apk-distribution/app-debug.apk'
       - 'apk-distribution/app-debug.apk.sha256'
+      - 'apk-distribution/parts/**'
   workflow_dispatch: {}
 
 permissions:
@@ -26,29 +27,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate prebuilt APK and SHA-256 checksum
+      - name: Reassemble (if needed) and validate prebuilt APK and SHA-256 checksum
         id: validate
         run: |
           set -euo pipefail
           APK_PATH="apk-distribution/app-debug.apk"
           SHA_PATH="apk-distribution/app-debug.apk.sha256"
 
-          if [ ! -s "$APK_PATH" ]; then
-            echo "::error::Missing or empty APK artifact at $APK_PATH"
-            exit 1
-          fi
-
           if [ ! -s "$SHA_PATH" ]; then
-            echo "::error::Missing or empty SHA-256 file at $SHA_PATH"
+            echo "::error::Missing or empty SHA-256 checksum file at $SHA_PATH"
             exit 1
           fi
 
-          (cd apk-distribution && sha256sum -c app-debug.apk.sha256)
+          if [ ! -s "$APK_PATH" ]; then
+            if compgen -G "apk-distribution/parts/app-debug.part.*" > /dev/null; then
+              echo "Reassembling prebuilt APK byte-for-byte from apk-distribution/parts/app-debug.part.* ..."
+              LC_ALL=C cat apk-distribution/parts/app-debug.part.* > "$APK_PATH"
+            else
+              echo "::error::Missing APK artifact at $APK_PATH and no split parts found under apk-distribution/parts/"
+              exit 1
+            fi
+          fi
+
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::APK artifact at $APK_PATH is empty after preparation"
+            exit 1
+          fi
+
+          tr -d '\r' < "$SHA_PATH" | (cd apk-distribution && sha256sum -c -)
           unzip -tq "$APK_PATH"
 
           APK_BYTES="$(stat -c%s "$APK_PATH")"
           APK_HUMAN="$(du -h "$APK_PATH" | cut -f1)"
-          APK_SHA256="$(awk '{print $1}' "$SHA_PATH")"
+          APK_SHA256="$(tr -d '\r' < "$SHA_PATH" | awk '{print $1}')"
 
           {
             echo "apk_bytes=${APK_BYTES}"
@@ -87,6 +98,7 @@ jobs:
           gh release create "$RELEASE_TAG" \
             "apk-distribution/app-debug.apk" \
             "apk-distribution/app-debug.apk.sha256" \
+            --target "${GITHUB_SHA}" \
             --latest \
             --title "${APP_NAME} Debug APK (${RELEASE_TAG})" \
             --notes-file "$NOTES_FILE"
