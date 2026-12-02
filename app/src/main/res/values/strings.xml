@@ -200,14 +200,21 @@
     <!-- Scan Resi -->
     <string name="scan_resi_button">Scan Resi</string>
     <string name="scan_resi_title">Scan Resi Otomatis</string>
-    <string name="scan_resi_subtitle">Foto resi pengiriman atau struk belanja agar item, nominal, dan nomor resi tercatat otomatis di KasirKu.</string>
-    <string name="scan_resi_camera">Foto Kamera</string>
-    <string name="scan_resi_gallery">Pilih Galeri</string>
-    <string name="scan_resi_camera_denied">Izin kamera ditolak. Aktifkan izin kamera atau gunakan Pilih Galeri untuk memindai resi.</string>
+    <string name="scan_resi_subtitle">Scan resi Shopee, ekspedisi, PDF, atau struk agar nomor resi, item, dan nominal tercatat otomatis.</string>
+    <string name="scan_resi_camera">Kamera</string>
+    <string name="scan_resi_gallery">Galeri</string>
+    <string name="scan_resi_pdf">File PDF</string>
+    <string name="scan_resi_camera_denied">Izin kamera ditolak. Aktifkan izin kamera atau gunakan Galeri / File PDF untuk memindai resi.</string>
     <string name="scan_resi_scanning">Membaca resi &amp; mengekstrak transaksi…</string>
     <string name="scan_resi_record_now">Catat Otomatis</string>
     <string name="scan_resi_to_cart">Ke Keranjang</string>
     <string name="scan_resi_add_row">Tambah Baris</string>
+    <string name="scan_resi_capture_photo">Ambil Foto Resi</string>
+    <string name="scan_resi_system_camera">Kamera HP</string>
+
+    <!-- AdMob Banner -->
+    <string name="admob_app_id" translatable="false">ca-app-pub-7539473819472472~7060766081</string>
+    <string name="admob_banner_unit_id" translatable="false">ca-app-pub-7539473819472472/9247498614</string>
 
     <!-- Bluetooth Thermal Printer -->
     <string name="printer_section_title">Printer Termal Bluetooth</string>

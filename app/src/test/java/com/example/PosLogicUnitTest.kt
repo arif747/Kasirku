@@ -1,6 +1,9 @@
 package com.example
 
 import com.example.data.ai.FirebaseResiScannerService
+import com.example.data.ai.ScannedResiItem
+import com.example.data.ai.ScannedResiResult
+import com.example.data.ai.ShopeeResiParser
 import com.example.data.model.CartItem
 import com.example.data.model.Expense
 import com.example.data.model.ExpenseCategory
@@ -761,6 +764,95 @@ class PosLogicUnitTest {
         val safeNow = 1_760_000_000_000L
         assertEquals(safeNow, PosBackupCodec.clampMillisForCloud(safeNow + 90_000L, safeNow))
         assertEquals(1_750_000_000_000L, PosBackupCodec.clampMillisForCloud(1_750_000_000_000L, safeNow))
+    }
+
+    @Test
+    fun `ShopeeResiParser parses Cashless Shopee SPX thermal label barcode and items accurately`() {
+        val ocrText = """
+            Shopee
+            SPX EXPRESS - Reguler
+            NON-COD
+            No. Resi:
+            SPXID049182736451
+            Penerima: Siti Nurhaliza (+62812****890)
+            Jl. Merdeka No. 10, Bandung
+            Pengirim: Toko Maju
+            No. Pesanan: 241129K8M4X91P
+            Nama Produk | Variasi | Qty
+            1. Kaos Polos Cotton Combed | Hitam XL | Qty: 2
+            2. Hijab Bella Square | Dusty Pink | Qty: 3
+            Batas Kirim: 02-12-2026
+        """.trimIndent()
+
+        val result = ShopeeResiParser.parse(
+            barcodes = listOf("SPXID049182736451"),
+            ocrText = ocrText,
+        )
+
+        assertEquals("SPXID049182736451", result.receiptNumber)
+        assertEquals("Siti Nurhaliza", result.customerName)
+        assertEquals(PaymentMethod.CASH, result.paymentMethod)
+        assertTrue(result.note.contains("SPX Express"))
+        assertTrue(result.note.contains("241129K8M4X91P"))
+        assertEquals(2, result.items.size)
+        assertEquals(2L, result.items[0].quantity)
+        assertTrue(result.items[0].name.contains("Kaos Polos"))
+        assertEquals(3L, result.items[1].quantity)
+        assertTrue(result.items[1].name.contains("Hijab Bella Square"))
+    }
+
+    @Test
+    fun `ShopeeResiParser parses Shopee COD label and multiline OCR tracking number`() {
+        val ocrText = """
+            Shopee
+            J&T Express
+            COD: Rp 145.000
+            No. Resi:
+            JP8899001122
+            Penerima:
+            Budi Santoso
+            No. Pesanan: 241201XYZ987
+        """.trimIndent()
+
+        val result = ShopeeResiParser.parse(
+            barcodes = emptyList(),
+            ocrText = ocrText,
+        )
+
+        assertEquals("JP8899001122", result.receiptNumber)
+        assertEquals("Budi Santoso", result.customerName)
+        assertEquals(PaymentMethod.UNPAID, result.paymentMethod)
+        assertEquals(145_000L, result.totalAmount)
+        assertEquals(1, result.items.size)
+        assertTrue(result.note.contains("241201XYZ987"))
+    }
+
+    @Test
+    fun `ShopeeResiParser mergeCloudAndLocal rescues mistaken Order ID and blank receiptNumber`() {
+        val local = ShopeeResiParser.parse(
+            barcodes = listOf("SPXID051122334455"),
+            ocrText = "Shopee SPX Express\nNo. Pesanan: 241129ABC123\nPenerima: Rina",
+        )
+        // Simulate Cloud AI confusing No. Pesanan with No. Resi
+        val cloudMistaken = ScannedResiResult(
+            receiptNumber = "241129ABC123",
+            customerName = "",
+            items = listOf(ScannedResiItem(name = "Sepatu Sneakers", unitPrice = 120_000L, quantity = 1L)),
+            paymentMethod = PaymentMethod.CASH,
+            note = "No. Pesanan: 241129ABC123",
+        )
+
+        val merged = ShopeeResiParser.mergeCloudAndLocal(
+            cloud = cloudMistaken,
+            local = local,
+            barcodes = listOf("SPXID051122334455"),
+        )
+
+        assertEquals("SPXID051122334455", merged.receiptNumber)
+        assertEquals("Rina", merged.customerName)
+        assertEquals(1, merged.items.size)
+        assertEquals("Sepatu Sneakers", merged.items[0].name)
+        assertEquals(120_000L, merged.totalAmount)
     }
 }
 

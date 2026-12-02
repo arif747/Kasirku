@@ -3,23 +3,43 @@ package com.example.data.ai
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import com.example.data.model.PaymentMethod
 import com.example.data.model.SaleMode
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class ScannedResiItem(
     val id: String = UUID.randomUUID().toString(),
@@ -63,7 +83,23 @@ interface ResiScanner {
     suspend fun scanResiBitmap(bitmap: Bitmap): ScannedResiResult
 }
 
+private data class OnDeviceVisionHints(
+    val barcodes: List<String> = emptyList(),
+    val ocrText: String = "",
+)
+
 class FirebaseResiScannerService : ResiScanner {
+
+    private val barcodeScanner by lazy {
+        val options = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+            .build()
+        BarcodeScanning.getClient(options)
+    }
+
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     private val resiSchema = Schema.obj(
         properties = mapOf(
@@ -117,36 +153,136 @@ class FirebaseResiScannerService : ResiScanner {
     }
 
     override suspend fun scanResiBitmap(bitmap: Bitmap): ScannedResiResult {
+        // 1. Run fast on-device ML Kit Barcode + Text OCR first (works 100% offline as well).
+        val hints = extractOnDeviceHints(bitmap)
+        val localParsed = ShopeeResiParser.parse(
+            barcodes = hints.barcodes,
+            ocrText = hints.ocrText,
+        )
+
+        val hintsSection = buildString {
+            if (hints.barcodes.isNotEmpty()) {
+                append("\nBarcode terdeteksi di gambar: ")
+                append(hints.barcodes.joinToString(", "))
+            }
+            if (hints.ocrText.isNotBlank()) {
+                append("\nTeks OCR terdeteksi:\n")
+                append(hints.ocrText.take(2500))
+            }
+        }
+
         val promptText = """
             Anda adalah asisten OCR dan pencatatan kasir Indonesia (KasirKu).
             Baca gambar resi pengiriman marketplace (terutama Shopee / SPX Express, Tokopedia, Lazada, TikTok Shop), resi ekspedisi (J&T, JNE, SiCepat, Anteraja, ID Express), nota, atau struk belanja ini dengan sangat teliti, bahkan jika foto miring atau terpotong sebagian.
             Ekstrak detail transaksi dalam Rupiah (bilangan bulat tanpa simbol Rp atau titik pemisah ribuan).
 
             Aturan WAJIB untuk No. Resi:
-            1. Cari dan baca `receiptNumber` dengan cermat: pada label resi Shopee atau ekspedisi, cari teks di sebelah "No. Resi", "Resi", "AWB", "Tracking", atau kode alfanumerik tepat di bawah/atas barcode utama (misal format `SPXID0...`, `ID...`, `JP...`, `JNAP...`, `SOC...`, `TKP...`, `CM...`, `88...`, `00...`).
+            1. Cari dan baca `receiptNumber` dengan cermat: pada label resi Shopee atau ekspedisi, cari teks di sebelah "No. Resi", "Resi", "AWB", "Tracking", atau kode alfanumerik tepat di bawah/atas barcode utama (misal format `SPXID0...`, `ID...`, `JP...`, `JNAP...`, `SOC...`, `CM...`, `TKP...`, `88...`, `00...`).
             2. HANYA masukkan kode resi saja ke `receiptNumber` (tanpa kata "No. Resi:" di depannya). Jangan tertukar dengan "No. Pesanan" — jika ada No. Pesanan, tulis di `note`.
-            3. Perhatikan setiap karakter pada kode resi agar akurat (bedakan `0` vs `O`, `1` vs `I`, `5` vs `S`, `8` vs `B`).
+            3. Jika barcode di gambar sudah terdeteksi di bawah, gunakan nilai barcode tersebut sebagai referensi utama untuk `receiptNumber`.
 
             Aturan Item & Pembayaran:
             4. Jika gambar adalah resi pengiriman yang mencantumkan daftar produk (misal pada label Shopee) atau hanya mencantumkan ongkir/nilai COD, ekstrak ke array `items`. Jika resi Non-COD/Cashless tidak mencantumkan harga produk, isi `unitPrice` = 0 atau nilai COD/ongkir jika ada.
             5. Jika nota memiliki daftar barang dengan subtotal per baris, hitung `unitPrice = totalBaris / quantity`.
             6. Jika tertulis COD (dengan nominal bayar di tempat) / Belum Lunas / Tempo / Piutang, pilih `paymentMethod` = "UNPAID". Jika Non-COD / Cashless / Tunai pilih "CASH", QRIS pilih "QRIS", Transfer/VA/Debit pilih "TRANSFER".
+            $hintsSection
         """.trimIndent()
 
-        val response = withTimeout(60_000L) {
-            model.generateContent(
-                content {
-                    image(bitmap)
-                    text(promptText)
-                }
+        // 2. Try Firebase AI Logic cloud extraction; if it fails (App Check 403 / offline / timeout),
+        // fall back seamlessly to the on-device Shopee & expedition Barcode+OCR parser whenever usable.
+        return try {
+            val response = withTimeout(35_000L) {
+                model.generateContent(
+                    content {
+                        image(bitmap)
+                        text(promptText)
+                    }
+                )
+            }
+            val rawJson = response.text
+            if (rawJson.isNullOrBlank()) {
+                throw IllegalStateException("AI tidak mengembalikan hasil pembacaan resi.")
+            }
+            val cloudParsed = parseScannedResiJson(rawJson)
+            ShopeeResiParser.mergeCloudAndLocal(
+                cloud = cloudParsed,
+                local = localParsed,
+                barcodes = hints.barcodes,
             )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (cloudError: Exception) {
+            Log.w(TAG, "Cloud AI scan failed, attempting on-device Shopee/OCR fallback", cloudError)
+            if (hasUsableResiData(localParsed)) {
+                localParsed
+            } else {
+                val reason = cloudError.localizedMessage?.take(120).orEmpty()
+                throw IllegalStateException(
+                    if (reason.isNotBlank()) {
+                        "Resi belum terbaca. Pastikan foto resi/barcode terang & fokus, lalu coba lagi. ($reason)"
+                    } else {
+                        "Resi belum terbaca. Pastikan foto resi/barcode terang, fokus, dan tidak buram."
+                    },
+                    cloudError,
+                )
+            }
         }
+    }
 
-        val rawJson = response.text
-        if (rawJson.isNullOrBlank()) {
-            throw IllegalStateException("AI tidak mengembalikan hasil pembacaan resi.")
+    private suspend fun extractOnDeviceHints(bitmap: Bitmap): OnDeviceVisionHints = coroutineScope {
+        val barcodeDeferred = async(Dispatchers.Default) {
+            runCatching { detectBarcodesWithRotationFallback(bitmap) }
+                .onFailure { Log.w(TAG, "ML Kit barcode scan skipped", it) }
+                .getOrDefault(emptyList())
         }
-        return parseScannedResiJson(rawJson)
+        val textDeferred = async(Dispatchers.Default) {
+            runCatching { detectTextWithRotationFallback(bitmap) }
+                .onFailure { Log.w(TAG, "ML Kit text OCR skipped", it) }
+                .getOrDefault("")
+        }
+        OnDeviceVisionHints(
+            barcodes = barcodeDeferred.await(),
+            ocrText = textDeferred.await(),
+        )
+    }
+
+    private suspend fun detectBarcodesWithRotationFallback(bitmap: Bitmap): List<String> {
+        val rotations = intArrayOf(0, 90, 270)
+        val collected = linkedSetOf<String>()
+        for (deg in rotations) {
+            val image = InputImage.fromBitmap(bitmap, deg)
+            val found = barcodeScanner.process(image).awaitMlKit()
+            for (barcode in found) {
+                val raw = barcode.rawValue?.trim().orEmpty()
+                if (raw.isNotEmpty()) {
+                    collected.add(raw)
+                }
+            }
+            if (collected.isNotEmpty()) break
+        }
+        return collected.toList()
+    }
+
+    private suspend fun detectTextWithRotationFallback(bitmap: Bitmap): String {
+        val uprightText = textRecognizer.process(InputImage.fromBitmap(bitmap, 0))
+            .awaitMlKit()
+            .text
+            .trim()
+        if (uprightText.length >= 24) return uprightText
+
+        // Try 90 / 270 degrees if thermal sticker photo was sideways without EXIF tag
+        var bestText = uprightText
+        for (deg in intArrayOf(90, 270)) {
+            val rotatedText = textRecognizer.process(InputImage.fromBitmap(bitmap, deg))
+                .awaitMlKit()
+                .text
+                .trim()
+            if (rotatedText.length > bestText.length) {
+                bestText = rotatedText
+            }
+            if (bestText.length >= 40) break
+        }
+        return bestText
     }
 
     companion object {
@@ -173,12 +309,19 @@ class FirebaseResiScannerService : ResiScanner {
             options = setOf(RegexOption.IGNORE_CASE),
         )
 
+        private fun hasUsableResiData(result: ScannedResiResult): Boolean {
+            return result.receiptNumber.isNotBlank() ||
+                result.items.isNotEmpty() ||
+                result.customerName.isNotBlank() ||
+                result.totalAmount > 0L
+        }
+
         private fun Any?.asCleanString(maxLen: Int): String =
             (this as? String)?.trim()?.take(maxLen).orEmpty()
 
         private fun Any?.asLongOr(defaultVal: Long): Long = when (this) {
             is Number -> this.toLong()
-            is String -> this.trim().toLongOrNull() ?: defaultVal
+            is String -> ShopeeResiParser.parseRupiahDigits(this).takeIf { it > 0L || this.trim() == "0" } ?: defaultVal
             else -> defaultVal
         }
 
@@ -272,12 +415,12 @@ class FirebaseResiScannerService : ResiScanner {
 
         suspend fun decodePreviewBitmap(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
             runCatching {
-                decodeBitmapAtMaxDim(context, uri, maxDim = 960)
+                decodeUriBitmap(context, uri, maxDim = 960)
             }.getOrNull()
         }
 
         suspend fun decodeAndPrepareBitmap(context: Context, uri: Uri): Bitmap = withContext(Dispatchers.IO) {
-            val scaled = decodeBitmapAtMaxDim(context, uri, maxDim = MAX_IMAGE_DIM)
+            val scaled = decodeUriBitmap(context, uri, maxDim = MAX_IMAGE_DIM)
 
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
@@ -294,16 +437,83 @@ class FirebaseResiScannerService : ResiScanner {
             scaled
         }
 
-        private fun decodeBitmapAtMaxDim(context: Context, uri: Uri, maxDim: Int): Bitmap {
+        private fun decodeUriBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap {
             val resolver = context.contentResolver
+            val mime = resolver.getType(uri).orEmpty().lowercase()
+            val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Gagal membuka file resi yang dipilih.")
 
+            if (rawBytes.isEmpty()) {
+                throw IllegalStateException("File resi kosong atau tidak dapat dibaca.")
+            }
+
+            val looksLikePdf = mime.contains("pdf") ||
+                uri.toString().lowercase().endsWith(".pdf") ||
+                (rawBytes.size >= 5 && String(rawBytes, 0, 5, Charsets.US_ASCII) == "%PDF-")
+
+            if (looksLikePdf) {
+                return renderFirstPdfPage(context, rawBytes, maxDim)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    val source = ImageDecoder.createSource(java.nio.ByteBuffer.wrap(rawBytes))
+                    return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.isMutableRequired = false
+                        val srcW = info.size.width
+                        val srcH = info.size.height
+                        val maxSide = maxOf(srcW, srcH)
+                        if (maxSide > maxDim && maxSide > 0) {
+                            val ratio = maxDim.toFloat() / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (srcW * ratio).toInt().coerceAtLeast(1),
+                                (srcH * ratio).toInt().coerceAtLeast(1),
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "ImageDecoder fallback to BitmapFactory", e)
+                }
+            }
+
+            return decodeBitmapFromBytesLegacy(rawBytes, maxDim)
+        }
+
+        private fun renderFirstPdfPage(context: Context, pdfBytes: ByteArray, maxDim: Int): Bitmap {
+            val tempPdf = File.createTempFile("resi_pdf_", ".pdf", context.cacheDir)
+            try {
+                tempPdf.writeBytes(pdfBytes)
+                val pfd = android.os.ParcelFileDescriptor.open(
+                    tempPdf,
+                    android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+                )
+                pfd.use { fd ->
+                    PdfRenderer(fd).use { renderer ->
+                        if (renderer.pageCount <= 0) {
+                            throw IllegalStateException("File PDF resi tidak memiliki halaman.")
+                        }
+                        renderer.openPage(0).use { page ->
+                            val maxSide = maxOf(page.width, page.height).coerceAtLeast(1)
+                            val scale = (maxDim.toFloat() / maxSide.toFloat()).coerceIn(1.5f, 4.0f)
+                            val targetW = (page.width * scale).toInt().coerceIn(1, maxDim)
+                            val targetH = (page.height * scale).toInt().coerceIn(1, maxDim)
+                            val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                            Canvas(bitmap).drawColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            return bitmap
+                        }
+                    }
+                }
+            } finally {
+                tempPdf.delete()
+            }
+        }
+
+        private fun decodeBitmapFromBytesLegacy(bytes: ByteArray, maxDim: Int): Bitmap {
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOpts)
-            } ?: throw IllegalStateException("Gagal membuka gambar resi yang dipilih.")
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
 
-            // Only double inSampleSize while the next step STILL stays >= maxDim so high-res camera
-            // thermal-label photos retain crisp barcode & No. Resi text before smooth scaling.
             var sampleSize = 1
             if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
                 while ((boundsOpts.outWidth / (sampleSize * 2)) >= maxDim &&
@@ -317,17 +527,16 @@ class FirebaseResiScannerService : ResiScanner {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val rawBitmap = resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: throw IllegalStateException("Format gambar tidak dapat dibaca.")
+            val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: throw IllegalStateException("Format gambar resi tidak dapat dibaca.")
 
             val rotated = try {
-                val orientation = resolver.openInputStream(uri)?.use { stream ->
+                val orientation = ByteArrayInputStream(bytes).use { stream ->
                     android.media.ExifInterface(stream).getAttributeInt(
                         android.media.ExifInterface.TAG_ORIENTATION,
                         android.media.ExifInterface.ORIENTATION_NORMAL
                     )
-                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+                }
                 val angle = when (orientation) {
                     android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
                     android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
@@ -359,5 +568,15 @@ class FirebaseResiScannerService : ResiScanner {
                 rotated
             }
         }
+    }
+}
+
+private suspend fun <T> Task<T>.awaitMlKit(): T = suspendCancellableCoroutine { cont ->
+    addOnSuccessListener { result ->
+        if (cont.isActive) cont.resume(result)
+    }.addOnFailureListener { error ->
+        if (cont.isActive) cont.resumeWithException(error)
+    }.addOnCanceledListener {
+        cont.cancel()
     }
 }

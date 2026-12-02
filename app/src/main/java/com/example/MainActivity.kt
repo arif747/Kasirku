@@ -11,9 +11,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -65,11 +68,13 @@ import com.example.data.model.UiState
 import com.example.data.repository.PosDataSource
 import com.example.data.repository.PosRepository
 import com.example.printer.BluetoothPrinterManager
+import com.example.ui.components.AdMobBannerBar
 import com.example.ui.components.BackupManagementDialog
 import com.example.ui.components.BluetoothPrinterDialog
 import com.example.ui.components.ReceiptDialog
 import com.example.ui.components.RestorePreviewDialog
 import com.example.ui.components.ScanResiDialog
+import com.example.ui.components.ensureMobileAdsInitialized
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ExpensesScreen
 import com.example.ui.screens.HistoryScreen
@@ -105,6 +110,9 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
+            LaunchedEffect(Unit) {
+                ensureMobileAdsInitialized(applicationContext)
+            }
             val prefs = remember {
                 getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             }
@@ -409,31 +417,40 @@ private fun KasirMainShell(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
-                    NavigationBar {
-                        KasirTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    showExpensesScreen = false
-                                    currentTab = tab
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes),
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(tab.labelRes),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                modifier = Modifier.testTag(tab.tag),
-                            )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AdMobBannerBar(
+                        modifier = if (useNavRail) {
+                            Modifier.navigationBarsPadding()
+                        } else {
+                            Modifier
+                        },
+                    )
+                    if (!useNavRail) {
+                        NavigationBar {
+                            KasirTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        showExpensesScreen = false
+                                        currentTab = tab
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes),
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag(tab.tag),
+                                )
+                            }
                         }
                     }
                 }
@@ -647,6 +664,7 @@ private fun KasirMainShell(
             scanState = resiScanState,
             isSaving = isSaving,
             onScanImageUri = viewModel::scanResiImage,
+            onApplyBarcode = viewModel::applyLiveScannedBarcode,
             onRecordTransaction = { scanned ->
                 viewModel.recordScannedResi(scanned) {
                     showScanResiDialog = false

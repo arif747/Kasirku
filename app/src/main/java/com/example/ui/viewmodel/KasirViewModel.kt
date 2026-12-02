@@ -605,6 +605,20 @@ class KasirViewModel(
         _resiScanState.value = ResiScanUiState.Idle
     }
 
+    fun applyLiveScannedBarcode(rawBarcode: String) {
+        val parsed = com.example.data.ai.ShopeeResiParser.parse(
+            barcodes = listOf(rawBarcode),
+            ocrText = rawBarcode,
+        )
+        if (parsed.receiptNumber.isNotBlank() || parsed.items.isNotEmpty()) {
+            activeScanJob?.cancel()
+            activeScanJob = null
+            _resiScanState.value = ResiScanUiState.Success(parsed)
+        } else {
+            _resiScanState.value = ResiScanUiState.Error("Barcode terdeteksi ($rawBarcode), silakan ambil foto penuh agar detail resi terbaca.")
+        }
+    }
+
     fun recordScannedResi(
         scanned: ScannedResiResult,
         onRecorded: () -> Unit = {},

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ShoppingCartCheckout
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -91,6 +92,7 @@ fun ScanResiDialog(
     scanState: ResiScanUiState,
     isSaving: Boolean,
     onScanImageUri: (Context, Uri) -> Unit,
+    onApplyBarcode: (String) -> Unit = {},
     onRecordTransaction: (ScannedResiResult) -> Unit,
     onLoadToCart: (ScannedResiResult) -> Unit,
     onDismiss: () -> Unit,
@@ -99,7 +101,9 @@ fun ScanResiDialog(
     var selectedImageUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var showInAppCamera by rememberSaveable { mutableStateOf(false) }
     var cameraDeniedMessage by remember { mutableStateOf(false) }
+    var pickerErrorMessage by remember { mutableStateOf<String?>(null) }
 
     // Editable review state seeded once scan succeeds
     var draftResult by remember { mutableStateOf<ScannedResiResult?>(null) }
@@ -128,7 +132,18 @@ fun ScanResiDialog(
         if (success && capturedUri != null) {
             selectedImageUri = capturedUri
             cameraDeniedMessage = false
+            pickerErrorMessage = null
             onScanImageUri(context, capturedUri)
+        }
+    }
+
+    fun launchSystemCameraFallback() {
+        runCatching {
+            val uri = createTempScanUri(context)
+            pendingCameraUri = uri
+            takePictureLauncher.launch(uri)
+        }.onFailure {
+            pickerErrorMessage = "Aplikasi kamera HP tidak tersedia. Gunakan Galeri atau File PDF."
         }
     }
 
@@ -137,11 +152,11 @@ fun ScanResiDialog(
     ) { granted ->
         if (granted) {
             cameraDeniedMessage = false
-            val uri = createTempScanUri(context)
-            pendingCameraUri = uri
-            takePictureLauncher.launch(uri)
+            pickerErrorMessage = null
+            showInAppCamera = true
         } else {
             cameraDeniedMessage = true
+            showInAppCamera = false
         }
     }
 
@@ -149,22 +164,35 @@ fun ScanResiDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
+            showInAppCamera = false
             selectedImageUri = uri
             cameraDeniedMessage = false
+            pickerErrorMessage = null
+            onScanImageUri(context, uri)
+        }
+    }
+
+    val pdfOrFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            showInAppCamera = false
+            selectedImageUri = uri
+            cameraDeniedMessage = false
+            pickerErrorMessage = null
             onScanImageUri(context, uri)
         }
     }
 
     fun launchCameraCapture() {
+        pickerErrorMessage = null
         val hasCameraPerm = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (hasCameraPerm) {
             cameraDeniedMessage = false
-            val uri = createTempScanUri(context)
-            pendingCameraUri = uri
-            takePictureLauncher.launch(uri)
+            showInAppCamera = true
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -263,13 +291,21 @@ fun ScanResiDialog(
                         ) {
                             Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.scan_resi_camera))
+                            Text(stringResource(R.string.scan_resi_camera), maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                runCatching {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        pdfOrFilePickerLauncher.launch(arrayOf("image/*", "application/pdf"))
+                                    }.onFailure {
+                                        pickerErrorMessage = "Pemilih galeri tidak tersedia di perangkat ini."
+                                    }
+                                }
                             },
                             enabled = scanState !is ResiScanUiState.Scanning && !isSaving,
                             shape = RoundedCornerShape(12.dp),
@@ -280,8 +316,47 @@ fun ScanResiDialog(
                         ) {
                             Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.scan_resi_gallery))
+                            Text(stringResource(R.string.scan_resi_gallery), maxLines = 1)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                pdfOrFilePickerLauncher.launch(arrayOf("application/pdf", "image/*"))
+                            }.onFailure {
+                                pickerErrorMessage = "Pemilih file tidak tersedia di perangkat ini."
+                            }
+                        },
+                        enabled = scanState !is ResiScanUiState.Scanning && !isSaving,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("scan_resi_pdf_button"),
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Pilih File PDF Resi Shopee / Gambar", maxLines = 1)
+                    }
+
+                    if (showInAppCamera) {
+                        InAppResiCameraCard(
+                            onPhotoCaptured = { uri ->
+                                showInAppCamera = false
+                                selectedImageUri = uri
+                                onScanImageUri(context, uri)
+                            },
+                            onUseBarcodeOnly = { code ->
+                                showInAppCamera = false
+                                onApplyBarcode(code)
+                            },
+                            onFallbackSystemCamera = {
+                                showInAppCamera = false
+                                launchSystemCameraFallback()
+                            },
+                            onCloseCamera = { showInAppCamera = false },
+                        )
                     }
 
                     if (cameraDeniedMessage) {
@@ -294,6 +369,21 @@ fun ScanResiDialog(
                                 text = stringResource(R.string.scan_resi_camera_denied),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+
+                    if (!pickerErrorMessage.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = pickerErrorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(12.dp),
                             )
                         }
@@ -748,6 +838,21 @@ private fun ScannedResiReviewEditor(
                         fontWeight = FontWeight.Bold,
                     ),
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        if (draft.totalAmount == 0L) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Resi Non-COD / Cashless tidak mencantumkan nominal harga di label. Isi harga item di atas jika perlu, atau langsung Catat Otomatis.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
         }
