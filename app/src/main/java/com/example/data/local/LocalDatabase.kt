@@ -447,7 +447,7 @@ class LocalPosRepository(
                     costPrice = resolvedCost.coerceAtLeast(0L),
                     quantity = item.quantity.coerceAtLeast(1L),
                     subtotal = lineSubtotal,
-                    discountAmount = item.discountAmount.coerceIn(0L, lineSubtotal),
+                    discountAmount = item.effectiveDiscount.coerceIn(0L, lineSubtotal),
                 )
             }
             val itemCount = lineItems.sumOf { it.quantity }.coerceIn(1L, 10_000L)

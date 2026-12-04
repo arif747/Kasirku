@@ -220,7 +220,7 @@ data class CartItem(
     val unit: String,
     val trackStock: Boolean,
     val availableStock: Long,
-    val discountAmount: Long = 0L,
+    val unitDiscountAmount: Long = 0L,
     val costPrice: Long = 0L,
     val variantId: String = "",
     val variantName: String = "",
@@ -240,8 +240,11 @@ data class CartItem(
     val subtotal: Long
         get() = unitPrice * quantity
 
+    val effectiveUnitDiscount: Long
+        get() = unitDiscountAmount.coerceIn(0L, unitPrice.coerceAtLeast(0L))
+
     val effectiveDiscount: Long
-        get() = discountAmount.coerceIn(0L, subtotal.coerceAtLeast(0L))
+        get() = (effectiveUnitDiscount * quantity.coerceAtLeast(0L)).coerceIn(0L, subtotal.coerceAtLeast(0L))
 
     val netSubtotal: Long
         get() = (subtotal - effectiveDiscount).coerceAtLeast(0L)

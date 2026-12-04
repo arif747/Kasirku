@@ -916,5 +916,63 @@ class PosLogicUnitTest {
         assertEquals(22_000L, decoded.products[0].variants[1].price)
         assertEquals(12_000L, decoded.products[0].variants[1].costPrice)
     }
+
+    @Test
+    fun `CartItem per-unit discount multiplies by quantity and clamps to unitPrice`() {
+        val baseItem = CartItem(
+            productId = "p_disc",
+            name = "Beras Premium",
+            retailPrice = 20_000L,
+            wholesalePrice = 17_000L,
+            wholesaleMinQty = 5L,
+            wholesaleUnit = "karung",
+            quantity = 3L,
+            unit = "kg",
+            trackStock = true,
+            availableStock = 50L,
+            unitDiscountAmount = 2_000L,
+        )
+
+        // 3 items * Rp 2.000 per-unit discount = Rp 6.000
+        assertEquals(60_000L, baseItem.subtotal)
+        assertEquals(2_000L, baseItem.effectiveUnitDiscount)
+        assertEquals(6_000L, baseItem.effectiveDiscount)
+        assertEquals(54_000L, baseItem.netSubtotal)
+
+        // Incrementing to 4 items scales discount to 4 * Rp 2.000 = Rp 8.000
+        val fourItems = baseItem.copy(quantity = 4L)
+        assertEquals(80_000L, fourItems.subtotal)
+        assertEquals(8_000L, fourItems.effectiveDiscount)
+        assertEquals(72_000L, fourItems.netSubtotal)
+
+        // Clamping when per-unit discount exceeds wholesale unitPrice after reaching min qty
+        val wholesaleOverDiscount = baseItem.copy(
+            quantity = 5L,
+            unitDiscountAmount = 19_000L, // > wholesale unitPrice 17_000L
+        )
+        assertTrue(wholesaleOverDiscount.wholesaleActive)
+        assertEquals(17_000L, wholesaleOverDiscount.unitPrice)
+        assertEquals(17_000L, wholesaleOverDiscount.effectiveUnitDiscount)
+        assertEquals(85_000L, wholesaleOverDiscount.effectiveDiscount)
+        assertEquals(0L, wholesaleOverDiscount.netSubtotal)
+
+        // Multi-item cart discount + cart-level discount aggregation
+        val secondItem = CartItem(
+            productId = "p_tea",
+            name = "Teh Celup",
+            retailPrice = 10_000L,
+            quantity = 2L,
+            unit = "box",
+            trackStock = false,
+            availableStock = 99L,
+            unitDiscountAmount = 1_500L,
+        )
+        val cartItems = listOf(baseItem, secondItem)
+        val cartSubtotal = cartItems.sumOf { it.subtotal }
+        val totalItemDiscounts = cartItems.sumOf { it.effectiveDiscount }
+        assertEquals(80_000L, cartSubtotal)
+        assertEquals(9_000L, totalItemDiscounts) // (2_000 * 3) + (1_500 * 2) = 9_000
+    }
 }
+
 

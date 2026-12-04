@@ -328,7 +328,7 @@ class KasirViewModel(
         _cartState.update { state ->
             val updated = state.items.map { item ->
                 if (item.cartKey == cartKey || (cartKey == item.productId && item.variantId.isBlank())) {
-                    item.copy(discountAmount = amount.coerceIn(0L, item.subtotal))
+                    item.copy(unitDiscountAmount = amount.coerceIn(0L, item.unitPrice.coerceAtLeast(0L)))
                 } else {
                     item
                 }

@@ -500,22 +500,34 @@ fun CheckoutPanel(
     val targetDiscountItem = editingDiscountItem
     if (targetDiscountItem != null) {
         var itemDiscText by remember(targetDiscountItem.cartKey) {
-            mutableStateOf(if (targetDiscountItem.discountAmount > 0L) targetDiscountItem.discountAmount.toString() else "")
+            mutableStateOf(
+                if (targetDiscountItem.effectiveUnitDiscount > 0L) {
+                    targetDiscountItem.effectiveUnitDiscount.toString()
+                } else {
+                    ""
+                }
+            )
         }
+        val rawPerUnit = itemDiscText.toLongOrNull() ?: 0L
+        val clampedPerUnit = rawPerUnit.coerceIn(0L, targetDiscountItem.unitPrice.coerceAtLeast(0L))
+        val previewTotalDiscount = (clampedPerUnit * targetDiscountItem.quantity.coerceAtLeast(0L))
+            .coerceIn(0L, targetDiscountItem.subtotal.coerceAtLeast(0L))
+        val previewNetSubtotal = (targetDiscountItem.subtotal - previewTotalDiscount).coerceAtLeast(0L)
+
         AlertDialog(
             onDismissRequest = { editingDiscountItem = null },
-            title = { Text("Diskon Item") },
+            title = { Text("Diskon per Item") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "${targetDiscountItem.displayName} (${formatRupiah(targetDiscountItem.subtotal)})",
+                        text = "${targetDiscountItem.displayName} • ${formatRupiah(targetDiscountItem.unitPrice)} × ${targetDiscountItem.quantity}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                     )
                     OutlinedTextField(
                         value = itemDiscText,
                         onValueChange = { raw -> itemDiscText = raw.filter(Char::isDigit).take(9) },
-                        label = { Text("Potongan Diskon (Rp)") },
+                        label = { Text("Diskon per ${targetDiscountItem.unit} (Rp)") },
                         prefix = { Text("Rp ") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -523,12 +535,42 @@ fun CheckoutPanel(
                             .fillMaxWidth()
                             .testTag("item_discount_input"),
                     )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Total diskon (${targetDiscountItem.quantity} × ${formatRupiah(clampedPerUnit)}): -${formatRupiah(previewTotalDiscount)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                            Text(
+                                text = "Subtotal item setelah diskon: ${formatRupiah(previewNetSubtotal)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (rawPerUnit > targetDiscountItem.unitPrice) {
+                                Text(
+                                    text = "Maksimal diskon per ${targetDiscountItem.unit} adalah ${formatRupiah(targetDiscountItem.unitPrice)}.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val amt = (itemDiscText.toLongOrNull() ?: 0L).coerceIn(0L, targetDiscountItem.subtotal)
+                        val amt = (itemDiscText.toLongOrNull() ?: 0L)
+                            .coerceIn(0L, targetDiscountItem.unitPrice.coerceAtLeast(0L))
                         onItemDiscountChange(targetDiscountItem.cartKey, amt)
                         editingDiscountItem = null
                     },
@@ -539,7 +581,7 @@ fun CheckoutPanel(
             },
             dismissButton = {
                 Row {
-                    if (targetDiscountItem.discountAmount > 0L) {
+                    if (targetDiscountItem.effectiveUnitDiscount > 0L) {
                         TextButton(
                             onClick = {
                                 onItemDiscountChange(targetDiscountItem.cartKey, 0L)
@@ -619,7 +661,7 @@ private fun CartItemRow(
                     }
                 }
                 Text(
-                    text = "${formatRupiah(item.unitPrice)} / ${item.unit}",
+                    text = "${formatRupiah(item.unitPrice)} / ${item.unit} • Subtotal ${formatRupiah(item.netSubtotal)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -630,9 +672,9 @@ private fun CartItemRow(
                 ) {
                     Text(
                         text = if (item.effectiveDiscount > 0L) {
-                            "Diskon: -${formatRupiah(item.effectiveDiscount)} (ubah)"
+                            "Diskon: -${formatRupiah(item.effectiveUnitDiscount)} × ${item.quantity} = -${formatRupiah(item.effectiveDiscount)} (ubah)"
                         } else {
-                            "+ Diskon item"
+                            "+ Diskon per ${item.unit}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (item.effectiveDiscount > 0L) {
