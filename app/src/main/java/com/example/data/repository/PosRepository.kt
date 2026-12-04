@@ -601,6 +601,24 @@ class PosRepository(
         }
     }
 
+    override suspend fun deleteTransaction(userId: String, transactionId: String): Result<Unit> {
+        val docPath = "users/$userId/transactions/$transactionId"
+        return try {
+            val uid = requireAuthorizedUser(userId)
+            require(transactionId.isNotBlank()) { "ID transaksi tidak valid." }
+            db.collection("users").document(uid)
+                .collection("transactions").document(transactionId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun clearTransactionHistory(userId: String): Result<Unit> {
         val colPath = "users/$userId/transactions"
         return try {

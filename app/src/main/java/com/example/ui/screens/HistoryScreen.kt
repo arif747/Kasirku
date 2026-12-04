@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Print
@@ -42,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +102,7 @@ fun HistoryScreen(
     productsById: Map<String, Product> = emptyMap(),
     isSaving: Boolean = false,
     reportsJumpCounter: Int = 0,
+    onDeleteTransaction: (PosTransaction) -> Unit = {},
     onClearHistory: () -> Unit = {},
     onOpenExpenses: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -107,6 +110,7 @@ fun HistoryScreen(
     var activeSubTab by rememberSaveable { mutableStateOf(HistorySubTab.TRANSACTIONS) }
     var filter by remember { mutableStateOf(HistoryFilter.ALL) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var transactionPendingDelete by remember { mutableStateOf<PosTransaction?>(null) }
 
     LaunchedEffect(reportsJumpCounter) {
         if (reportsJumpCounter > 0) {
@@ -482,7 +486,9 @@ fun HistoryScreen(
                                 TransactionHistoryCard(
                                     tx = tx,
                                     storeProfile = storeProfile,
+                                    deleteEnabled = !isSaving,
                                     onClick = { onSelectTransaction(tx) },
+                                    onDeleteClick = { transactionPendingDelete = tx },
                                 )
                             }
                         }
@@ -510,6 +516,39 @@ fun HistoryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    val pendingDelete = transactionPendingDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { transactionPendingDelete = null },
+            title = { Text(stringResource(R.string.history_delete_one_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.history_delete_one_desc,
+                        pendingDelete.receiptNumber,
+                        formatRupiah(pendingDelete.totalAmount),
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        transactionPendingDelete = null
+                        onDeleteTransaction(pendingDelete)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_tx_button"),
+                ) {
+                    Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { transactionPendingDelete = null }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -547,7 +586,9 @@ private fun MiniHeroMetric(
 fun TransactionHistoryCard(
     tx: PosTransaction,
     storeProfile: StoreProfile,
+    deleteEnabled: Boolean = true,
     onClick: () -> Unit,
+    onDeleteClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val printUnavailableMsg = stringResource(R.string.receipt_print_unavailable)
@@ -573,7 +614,7 @@ fun TransactionHistoryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                .padding(start = 14.dp, top = 12.dp, bottom = 10.dp, end = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -637,30 +678,51 @@ fun TransactionHistoryCard(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            Text(
-                text = formatRupiah(tx.totalAmount),
-                style = MonoPriceStyle,
-                color = when {
-                    isVoid -> MaterialTheme.colorScheme.error
-                    isUnpaid -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.primary
-                },
-            )
-
-            IconButton(
-                onClick = {
-                    val started = printTransactionInvoice(context, tx, storeProfile)
-                    if (!started) {
-                        Toast.makeText(context, printUnavailableMsg, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                modifier = Modifier.testTag("print_tx_${tx.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Print,
-                    contentDescription = "Cetak Invoice ${tx.receiptNumber}",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = formatRupiah(tx.totalAmount),
+                    style = MonoPriceStyle,
+                    color = when {
+                        isVoid -> MaterialTheme.colorScheme.error
+                        isUnpaid -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.padding(end = 8.dp),
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            val started = printTransactionInvoice(context, tx, storeProfile)
+                            if (!started) {
+                                Toast.makeText(context, printUnavailableMsg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("print_tx_${tx.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Print,
+                            contentDescription = "Cetak Invoice ${tx.receiptNumber}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (onDeleteClick != null && tx.id.isNotBlank()) {
+                        IconButton(
+                            onClick = onDeleteClick,
+                            enabled = deleteEnabled,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("delete_tx_${tx.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Hapus Transaksi ${tx.receiptNumber}",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

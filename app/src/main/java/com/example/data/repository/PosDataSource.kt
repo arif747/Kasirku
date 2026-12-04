@@ -57,6 +57,7 @@ interface PosDataSource {
     ): Result<Unit>
 
     suspend fun voidTransaction(userId: String, transactionId: String): Result<Unit>
+    suspend fun deleteTransaction(userId: String, transactionId: String): Result<Unit>
     suspend fun clearTransactionHistory(userId: String): Result<Unit>
 
     fun observeExpenses(userId: String): Flow<List<Expense>>

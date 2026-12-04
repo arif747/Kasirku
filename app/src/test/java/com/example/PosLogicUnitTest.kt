@@ -1,6 +1,8 @@
 package com.example
 
+import android.graphics.Bitmap
 import com.example.data.ai.FirebaseResiScannerService
+import com.example.data.ai.ResiScanner
 import com.example.data.ai.ScannedResiItem
 import com.example.data.ai.ScannedResiResult
 import com.example.data.ai.ShopeeResiParser
@@ -15,22 +17,37 @@ import com.example.data.model.SaleMode
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionItem
 import com.example.data.model.TransactionStatus
+import com.example.data.model.UiState
 import com.example.data.model.resolvePerItemDiscounts
+import com.example.data.repository.PosDataSource
 import com.example.printer.EscPosFormatter
 import com.example.printer.ThermalPaperWidth
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemePalette
+import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.CategoryPresetStore
 import com.example.util.FinancialReportCalculator
 import com.example.util.PosBackupBundle
 import com.example.util.PosBackupCodec
 import com.example.util.ReportPeriod
+import com.example.util.RestoreMode
+import com.example.util.RestoreResult
 import com.example.util.buildShareableReceiptText
 import com.example.util.formatNumberId
 import com.example.util.formatRupiah
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -972,6 +989,133 @@ class PosLogicUnitTest {
         val totalItemDiscounts = cartItems.sumOf { it.effectiveDiscount }
         assertEquals(80_000L, cartSubtotal)
         assertEquals(9_000L, totalItemDiscounts) // (2_000 * 3) + (1_500 * 2) = 9_000
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `KasirViewModel deleteTransaction deletes only selected transaction and clears active receipt if matching`() {
+        val dispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            runTest(dispatcher) {
+                val tx1 = PosTransaction(
+                    id = "tx_1",
+                    userId = "u1",
+                    receiptNumber = "INV-001",
+                    totalAmount = 25_000L,
+                )
+                val tx2 = PosTransaction(
+                    id = "tx_2",
+                    userId = "u1",
+                    receiptNumber = "INV-002",
+                    totalAmount = 50_000L,
+                )
+                val txFlow = MutableStateFlow(listOf(tx1, tx2))
+                val fakeRepo = object : PosDataSource {
+                    override fun observeStoreProfile(userId: String): Flow<StoreProfile?> =
+                        MutableStateFlow(StoreProfile(userId = userId))
+
+                    override suspend fun saveStoreProfile(userId: String, profile: StoreProfile) =
+                        Result.success(Unit)
+
+                    override fun observeProducts(userId: String): Flow<List<Product>> =
+                        MutableStateFlow(emptyList())
+
+                    override suspend fun saveProduct(userId: String, product: Product) =
+                        Result.success(Unit)
+
+                    override suspend fun deleteProduct(userId: String, productId: String) =
+                        Result.success(Unit)
+
+                    override suspend fun seedStarterProducts(userId: String) = Result.success(Unit)
+
+                    override fun observeTransactions(userId: String): Flow<List<PosTransaction>> = txFlow
+
+                    override suspend fun completeCheckout(
+                        userId: String,
+                        cartItems: List<CartItem>,
+                        productsById: Map<String, Product>,
+                        discountAmount: Long,
+                        taxAmount: Long,
+                        paymentMethod: PaymentMethod,
+                        saleMode: SaleMode,
+                        cashReceived: Long,
+                        customerName: String,
+                        note: String,
+                    ) = Result.failure<PosTransaction>(UnsupportedOperationException())
+
+                    override suspend fun recordScannedTransaction(
+                        userId: String,
+                        receiptNumber: String,
+                        items: List<CartItem>,
+                        discountAmount: Long,
+                        taxAmount: Long,
+                        paymentMethod: PaymentMethod,
+                        saleMode: SaleMode,
+                        cashReceived: Long,
+                        customerName: String,
+                        note: String,
+                    ) = Result.failure<PosTransaction>(UnsupportedOperationException())
+
+                    override suspend fun settleUnpaidTransaction(
+                        userId: String,
+                        transactionId: String,
+                        totalAmount: Long,
+                        paymentMethod: PaymentMethod,
+                        cashReceived: Long,
+                    ) = Result.success(Unit)
+
+                    override suspend fun voidTransaction(userId: String, transactionId: String) =
+                        Result.success(Unit)
+
+                    override suspend fun deleteTransaction(userId: String, transactionId: String): Result<Unit> {
+                        txFlow.value = txFlow.value.filterNot { it.id == transactionId }
+                        return Result.success(Unit)
+                    }
+
+                    override suspend fun clearTransactionHistory(userId: String): Result<Unit> {
+                        txFlow.value = emptyList()
+                        return Result.success(Unit)
+                    }
+
+                    override fun observeExpenses(userId: String): Flow<List<Expense>> =
+                        MutableStateFlow(emptyList())
+
+                    override suspend fun saveExpense(userId: String, expense: Expense) =
+                        Result.success(Unit)
+
+                    override suspend fun deleteExpense(userId: String, expenseId: String) =
+                        Result.success(Unit)
+
+                    override suspend fun clearExpenses(userId: String) = Result.success(Unit)
+
+                    override suspend fun restoreBackup(
+                        userId: String,
+                        bundle: PosBackupBundle,
+                        mode: RestoreMode,
+                    ) = Result.failure<RestoreResult>(UnsupportedOperationException())
+                }
+                val fakeScanner = object : ResiScanner {
+                    override suspend fun scanResiBitmap(bitmap: Bitmap) = ScannedResiResult()
+                }
+                val viewModel = KasirViewModel(
+                    repository = fakeRepo,
+                    currentUserId = "u1",
+                    resiScanner = fakeScanner,
+                )
+
+                viewModel.showReceipt(tx1)
+                viewModel.deleteTransaction(tx1)
+
+                assertEquals(listOf(tx2), txFlow.value)
+                assertNull(viewModel.activeReceipt.value)
+                assertEquals("Transaksi INV-001 berhasil dihapus.", viewModel.statusMessage.value)
+                val state = viewModel.transactionsState.first { it is UiState.Success } as UiState.Success
+                assertEquals(listOf(tx2), state.data)
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }
 

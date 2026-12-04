@@ -523,6 +523,23 @@ class KasirViewModel(
         }
     }
 
+    fun deleteTransaction(transaction: PosTransaction) {
+        if (transaction.id.isBlank() || _isSaving.value) return
+        _isSaving.value = true
+        viewModelScope.launch {
+            val result = repository.deleteTransaction(currentUserId, transaction.id)
+            _isSaving.value = false
+            result.onSuccess {
+                _activeReceipt.update { current ->
+                    if (current?.id == transaction.id) null else current
+                }
+                _statusMessage.value = "Transaksi ${transaction.receiptNumber} berhasil dihapus."
+            }.onFailure { err ->
+                _statusMessage.value = err.localizedMessage ?: "Gagal menghapus transaksi."
+            }
+        }
+    }
+
     fun clearTransactionHistory() {
         if (_isSaving.value) return
         _isSaving.value = true

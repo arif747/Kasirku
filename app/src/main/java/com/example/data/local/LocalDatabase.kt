@@ -166,6 +166,9 @@ interface LocalTransactionDao {
         updatedAt: Long,
     )
 
+    @Query("DELETE FROM local_transactions WHERE id = :id AND userId = :userId")
+    suspend fun deleteTransaction(id: String, userId: String)
+
     @Query("DELETE FROM local_transactions WHERE userId = :userId")
     suspend fun clearTransactions(userId: String)
 }
@@ -678,6 +681,17 @@ class LocalPosRepository(
                 status = TransactionStatus.VOID.code,
                 updatedAt = System.currentTimeMillis(),
             )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override suspend fun deleteTransaction(userId: String, transactionId: String): Result<Unit> =
+        try {
+            require(transactionId.isNotBlank()) { "ID transaksi tidak valid." }
+            db.transactionDao().deleteTransaction(transactionId, userId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

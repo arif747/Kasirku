@@ -568,6 +568,7 @@ private fun KasirMainShell(
                             productsById = productsById,
                             isSaving = isSaving,
                             reportsJumpCounter = reportsJumpCounter,
+                            onDeleteTransaction = viewModel::deleteTransaction,
                             onClearHistory = viewModel::clearTransactionHistory,
                             onOpenExpenses = { showExpensesScreen = true },
                         )
