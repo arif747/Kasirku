@@ -42,7 +42,8 @@ jobs:
           if [ ! -s "$APK_PATH" ]; then
             if compgen -G "apk-distribution/parts/app-debug.part.*" > /dev/null; then
               echo "Reassembling prebuilt APK byte-for-byte from apk-distribution/parts/app-debug.part.* ..."
-              LC_ALL=C cat apk-distribution/parts/app-debug.part.* > "$APK_PATH"
+              mapfile -t APK_PARTS < <(find apk-distribution/parts -maxdepth 1 -type f -name 'app-debug.part.*' | LC_ALL=C sort)
+              cat "${APK_PARTS[@]}" > "$APK_PATH"
             else
               echo "::error::Missing APK artifact at $APK_PATH and no split parts found under apk-distribution/parts/"
               exit 1
