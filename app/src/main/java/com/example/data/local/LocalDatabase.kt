@@ -19,6 +19,7 @@ import com.example.data.model.ExpenseCategory
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.data.model.SaleMode
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionItem
@@ -64,6 +65,7 @@ data class LocalProductEntity(
     val trackStock: Boolean,
     val unit: String,
     val sku: String,
+    val variantsJson: String = "[]",
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
 )
@@ -193,7 +195,7 @@ interface LocalExpenseDao {
         LocalTransactionEntity::class,
         LocalExpenseEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class KasirLocalDatabase : RoomDatabase() {
@@ -223,13 +225,19 @@ abstract class KasirLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_products ADD COLUMN variantsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         fun getInstance(context: Context): KasirLocalDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     KasirLocalDatabase::class.java,
                     "kasirku_local.db",
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
     }
 }
@@ -294,6 +302,7 @@ class LocalPosRepository(
                     trackStock = e.trackStock,
                     unit = e.unit,
                     sku = e.sku,
+                    variants = decodeVariantsJson(e.variantsJson),
                     createdAt = Timestamp(Date(e.createdAtMillis)),
                     updatedAt = Timestamp(Date(e.updatedAtMillis)),
                 )
@@ -306,6 +315,7 @@ class LocalPosRepository(
             require(cleanName.isNotEmpty()) { "Nama produk wajib diisi." }
             val now = System.currentTimeMillis()
             val id = product.id.ifBlank { UUID.randomUUID().toString() }
+            val cleanVariants = sanitizeVariants(product.variants)
             db.productDao().upsertProduct(
                 LocalProductEntity(
                     id = id,
@@ -321,6 +331,7 @@ class LocalPosRepository(
                     trackStock = product.trackStock,
                     unit = product.unit.trim().ifBlank { "pcs" }.take(20),
                     sku = product.sku.trim().take(40),
+                    variantsJson = encodeVariantsJson(cleanVariants),
                     createdAtMillis = product.createdAt?.toDate()?.time ?: now,
                     updatedAtMillis = now,
                 )
@@ -431,7 +442,7 @@ class LocalPosRepository(
                     ?: 0L
                 TransactionItem(
                     productId = item.productId,
-                    name = item.name.take(80),
+                    name = item.displayName.take(80),
                     unitPrice = item.unitPrice.coerceAtLeast(0L),
                     costPrice = resolvedCost.coerceAtLeast(0L),
                     quantity = item.quantity.coerceAtLeast(1L),
@@ -482,12 +493,15 @@ class LocalPosRepository(
                 updatedAtMillis = now,
             )
 
+            val qtyByProductId = cartItems.groupBy { it.productId }
+                .mapValues { (_, list) -> list.sumOf { it.quantity } }
+
             db.withTransaction {
                 db.transactionDao().insertTransaction(entity)
-                cartItems.forEach { cartItem ->
-                    val product = productsById[cartItem.productId]
+                qtyByProductId.forEach { (productId, totalSoldQty) ->
+                    val product = productsById[productId]
                     if (product != null && product.trackStock && product.id.isNotBlank()) {
-                        val newStock = (product.stock - cartItem.quantity).coerceIn(0L, 1_000_000L)
+                        val newStock = (product.stock - totalSoldQty).coerceIn(0L, 1_000_000L)
                         db.productDao().updateStock(product.id, userId, newStock, now)
                     }
                 }
@@ -769,6 +783,7 @@ class LocalPosRepository(
                     trackStock = p.trackStock,
                     unit = p.unit.trim().ifBlank { "pcs" }.take(20),
                     sku = p.sku.trim().take(40),
+                    variantsJson = encodeVariantsJson(sanitizeVariants(p.variants)),
                     createdAtMillis = created,
                     updatedAtMillis = updated,
                 )
@@ -893,4 +908,48 @@ class LocalPosRepository(
             )
         }
     }
+
+    private fun sanitizeVariants(variants: List<ProductVariant>): List<ProductVariant> =
+        variants.take(30).mapIndexedNotNull { idx, v ->
+            val cleanName = v.name.trim().take(40)
+            if (cleanName.isEmpty()) return@mapIndexedNotNull null
+            ProductVariant(
+                id = v.id.trim().ifBlank { "var_${idx}_${UUID.randomUUID().toString().take(6)}" }.take(64),
+                name = cleanName,
+                price = v.price.coerceIn(0L, 1_000_000_000L),
+                costPrice = v.costPrice.coerceIn(0L, 1_000_000_000L),
+                sku = v.sku.trim().take(40),
+            )
+        }
+
+    private fun encodeVariantsJson(variants: List<ProductVariant>): String {
+        val arr = JSONArray()
+        variants.forEach { v ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", v.id)
+                    put("name", v.name)
+                    put("price", v.price)
+                    put("costPrice", v.costPrice)
+                    put("sku", v.sku)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeVariantsJson(json: String): List<ProductVariant> = runCatching {
+        if (json.isBlank() || json == "[]") return emptyList()
+        val arr = JSONArray(json)
+        List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            ProductVariant(
+                id = obj.optString("id", "var_$i"),
+                name = obj.optString("name", ""),
+                price = obj.optLong("price", 0L).coerceIn(0L, 1_000_000_000L),
+                costPrice = obj.optLong("costPrice", 0L).coerceIn(0L, 1_000_000_000L),
+                sku = obj.optString("sku", ""),
+            )
+        }.filter { it.name.isNotBlank() }
+    }.getOrDefault(emptyList())
 }

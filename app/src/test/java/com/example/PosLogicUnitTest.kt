@@ -10,6 +10,7 @@ import com.example.data.model.ExpenseCategory
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.data.model.SaleMode
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionItem
@@ -853,6 +854,67 @@ class PosLogicUnitTest {
         assertEquals(1, merged.items.size)
         assertEquals("Sepatu Sneakers", merged.items[0].name)
         assertEquals(120_000L, merged.totalAmount)
+    }
+
+    @Test
+    fun `ProductVariant pricing, range, CartItem cartKey, and PosBackupCodec roundtrip work accurately`() {
+        val vHot = ProductVariant(id = "v_hot", name = "Panas", price = 0L, costPrice = 0L, sku = "KPS-H")
+        val vIce = ProductVariant(id = "v_ice", name = "Dingin", price = 22_000L, costPrice = 12_000L, sku = "KPS-I")
+        val product = Product(
+            id = "p_kopi",
+            name = "Kopi Susu",
+            category = "Minuman",
+            price = 18_000L,
+            costPrice = 9_500L,
+            stock = 30L,
+            trackStock = true,
+            unit = "cup",
+            variants = listOf(vHot, vIce),
+        )
+
+        assertTrue(product.hasVariants)
+        assertEquals(18_000L, product.effectivePriceFor(vHot))
+        assertEquals(9_500L, product.effectiveCostPriceFor(vHot))
+        assertEquals(22_000L, product.effectivePriceFor(vIce))
+        assertEquals(12_000L, product.effectiveCostPriceFor(vIce))
+        assertEquals(18_000L to 22_000L, product.priceRange())
+
+        val cartHot = CartItem(
+            productId = product.id,
+            name = product.name,
+            retailPrice = product.effectivePriceFor(vHot),
+            quantity = 1L,
+            unit = product.unit,
+            trackStock = true,
+            availableStock = product.stock,
+            variantId = vHot.id,
+            variantName = vHot.name,
+        )
+        val cartIce = cartHot.copy(
+            retailPrice = product.effectivePriceFor(vIce),
+            variantId = vIce.id,
+            variantName = vIce.name,
+        )
+        assertEquals("p_kopi__v_hot", cartHot.cartKey)
+        assertEquals("Kopi Susu (Panas)", cartHot.displayName)
+        assertEquals("p_kopi__v_ice", cartIce.cartKey)
+        assertEquals("Kopi Susu (Dingin)", cartIce.displayName)
+
+        val bundle = PosBackupBundle(
+            exportedAtMillis = 1_760_100_000_000L,
+            sourceMode = "LOCAL",
+            storeProfile = StoreProfile(storeName = "Toko Kopi"),
+            categoryPresets = listOf("Minuman"),
+            products = listOf(product),
+            transactions = emptyList(),
+            expenses = emptyList(),
+        )
+        val decoded = PosBackupCodec.decodeFromJson(PosBackupCodec.encodeToJson(bundle)).getOrThrow()
+        assertEquals(1, decoded.products.size)
+        assertEquals(2, decoded.products[0].variants.size)
+        assertEquals("Panas", decoded.products[0].variants[0].name)
+        assertEquals(22_000L, decoded.products[0].variants[1].price)
+        assertEquals(12_000L, decoded.products[0].variants[1].costPrice)
     }
 }
 

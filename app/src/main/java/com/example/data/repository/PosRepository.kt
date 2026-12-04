@@ -10,6 +10,7 @@ import com.example.data.model.ExpenseCategory
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.data.model.SaleMode
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionItem
@@ -145,6 +146,7 @@ class PosRepository(
             val cleanStock = product.stock.coerceIn(0L, 1_000_000L)
             require(cleanName.isNotEmpty()) { "Nama produk wajib diisi." }
 
+            val cleanVariantsPayload = sanitizeVariantsPayload(product.variants)
             val colRef = db.collection("users").document(uid).collection("products")
             if (isCreate) {
                 val docRef = colRef.document()
@@ -162,6 +164,7 @@ class PosRepository(
                     "trackStock" to product.trackStock,
                     "unit" to cleanUnit,
                     "sku" to cleanSku,
+                    "variants" to cleanVariantsPayload,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -181,6 +184,7 @@ class PosRepository(
                     "trackStock" to product.trackStock,
                     "unit" to cleanUnit,
                     "sku" to cleanSku,
+                    "variants" to cleanVariantsPayload,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
                 docRef.update(payload).await()
@@ -296,7 +300,7 @@ class PosRepository(
                     ?: 0L
                 TransactionItem(
                     productId = item.productId,
-                    name = item.name.take(80),
+                    name = item.displayName.take(80),
                     unitPrice = item.unitPrice.coerceAtLeast(0L),
                     costPrice = resolvedCost.coerceAtLeast(0L),
                     quantity = item.quantity.coerceAtLeast(1L),
@@ -364,10 +368,13 @@ class PosRepository(
             val batch = db.batch()
             batch.set(txDocRef, txPayload)
 
-            cartItems.forEach { cartItem ->
-                val product = productsById[cartItem.productId]
+            val qtyByProductId = cartItems.groupBy { it.productId }
+                .mapValues { (_, list) -> list.sumOf { it.quantity } }
+
+            qtyByProductId.forEach { (productId, totalSoldQty) ->
+                val product = productsById[productId]
                 if (product != null && product.trackStock && product.id.isNotBlank()) {
-                    val newStock = (product.stock - cartItem.quantity).coerceIn(0L, 1_000_000L)
+                    val newStock = (product.stock - totalSoldQty).coerceIn(0L, 1_000_000L)
                     val productRef = db.collection("users").document(uid)
                         .collection("products").document(product.id)
                     batch.update(
@@ -815,6 +822,7 @@ class PosRepository(
                 val cleanStock = p.stock.coerceIn(0L, 1_000_000L)
                 val createdTs = safeTs(p.createdAt)
                 val updatedTs = safeTs(p.updatedAt, createdTs.toDate().time)
+                val cleanVariantsPayload = sanitizeVariantsPayload(p.variants)
 
                 if (docId in existingProductIds) {
                     val payload = mapOf(
@@ -829,6 +837,7 @@ class PosRepository(
                         "trackStock" to p.trackStock,
                         "unit" to cleanUnit,
                         "sku" to cleanSku,
+                        "variants" to cleanVariantsPayload,
                         "updatedAt" to updatedTs,
                     )
                     writeOps += { batch -> batch.update(docRef, payload) }
@@ -846,6 +855,7 @@ class PosRepository(
                         "trackStock" to p.trackStock,
                         "unit" to cleanUnit,
                         "sku" to cleanSku,
+                        "variants" to cleanVariantsPayload,
                         "createdAt" to createdTs,
                         "updatedAt" to updatedTs,
                     )
@@ -1029,4 +1039,18 @@ class PosRepository(
             Result.failure(e)
         }
     }
+
+    private fun sanitizeVariantsPayload(variants: List<ProductVariant>): List<Map<String, Any>> =
+        variants.take(30).mapIndexedNotNull { idx, v ->
+            val cleanVarName = v.name.trim().take(40)
+            if (cleanVarName.isEmpty()) return@mapIndexedNotNull null
+            val cleanId = v.id.trim().ifBlank { "var_${idx}_${java.util.UUID.randomUUID().toString().take(6)}" }.take(64)
+            mapOf(
+                "id" to cleanId,
+                "name" to cleanVarName,
+                "price" to v.price.coerceIn(0L, 1_000_000_000L),
+                "costPrice" to v.costPrice.coerceIn(0L, 1_000_000_000L),
+                "sku" to v.sku.trim().take(40),
+            )
+        }
 }

@@ -96,6 +96,15 @@
     <string name="products_unit_label">Satuan (pcs, cup, porsi)</string>
     <string name="products_sku_label">Kode SKU / Barcode (Opsional)</string>
     <string name="products_track_stock_label">Lacak &amp; kurangi stok otomatis</string>
+    <string name="products_variants_section">Pilihan Variasi (Opsional)</string>
+    <string name="products_variants_hint">Contoh: ukuran (S, M, L), rasa, atau suhu (Panas/Dingin). Kosongkan harga variasi jika mengikuti harga dasar.</string>
+    <string name="products_variants_add">+ Tambah Variasi</string>
+    <string name="products_variant_name_label">Nama Variasi (cth: Dingin, XL)</string>
+    <string name="products_variant_price_label">Harga Variasi (Opsional)</string>
+    <string name="products_variant_cost_label">Modal Variasi (Opsional)</string>
+    <string name="products_variant_sku_label">SKU Variasi (Opsional)</string>
+    <string name="products_variants_badge">%1$d variasi</string>
+    <string name="pos_choose_variant_title">Pilih Variasi</string>
     <string name="products_save">Simpan Produk</string>
     <string name="products_category_presets_label">Pilihan Kategori (ketuk Edit untuk ubah)</string>
     <string name="products_category_edit">Edit</string>

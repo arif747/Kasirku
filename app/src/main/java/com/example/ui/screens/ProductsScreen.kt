@@ -192,7 +192,11 @@ fun ProductsScreen(
                             else products.filter {
                                 it.name.contains(q, ignoreCase = true) ||
                                     it.category.contains(q, ignoreCase = true) ||
-                                    it.sku.contains(q, ignoreCase = true)
+                                    it.sku.contains(q, ignoreCase = true) ||
+                                    it.variants.any { v ->
+                                        v.name.contains(q, ignoreCase = true) ||
+                                            v.sku.contains(q, ignoreCase = true)
+                                    }
                             }
                         }
 
@@ -365,12 +369,18 @@ private fun ProductManageRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                val (minPrice, maxPrice) = product.priceRange()
+                val priceDisplay = if (product.hasVariants && minPrice != maxPrice) {
+                    "${formatRupiah(minPrice)} – ${formatRupiah(maxPrice)}"
+                } else {
+                    formatRupiah(minPrice)
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = formatRupiah(product.price),
+                        text = priceDisplay,
                         style = MonoPriceStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -378,6 +388,21 @@ private fun ProductManageRow(
                         text = if (product.trackStock) "Stok: ${product.stock} ${product.unit}" else "Tanpa batas",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (product.hasVariants) {
+                    val previewNames = product.variants.take(4).joinToString(", ") { it.name }
+                    val extraCount = (product.variants.size - 4).coerceAtLeast(0)
+                    val variantText = buildString {
+                        append("${product.variants.size} variasi: $previewNames")
+                        if (extraCount > 0) append(" +$extraCount")
+                    }
+                    Text(
+                        text = variantText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (product.costPrice > 0L) {

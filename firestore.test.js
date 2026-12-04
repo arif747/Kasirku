@@ -445,3 +445,54 @@ test("Products costPrice and Expenses: owner CRUD, validation, and cross-user is
   // Owner delete succeeds
   await assertSucceeds(expRef.delete());
 });
+
+test("Products variants: owner create/update up to 30 variants succeeds and >30 fails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const varRef = aliceDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_variants");
+
+  await assertSucceeds(
+    varRef.set({
+      userId: ALICE_UID,
+      name: "Kopi Susu",
+      category: "Minuman",
+      price: 18000,
+      costPrice: 10000,
+      stock: 50,
+      trackStock: true,
+      unit: "cup",
+      sku: "KPS",
+      variants: [
+        { id: "v1", name: "Panas", price: 16000, costPrice: 9000, sku: "KPS-HOT" },
+        { id: "v2", name: "Dingin", price: 18000, costPrice: 10000, sku: "KPS-ICE" },
+      ],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    varRef.update({
+      variants: [
+        { id: "v1", name: "Regular", price: 18000, costPrice: 10000, sku: "KPS-REG" },
+        { id: "v2", name: "Large", price: 22000, costPrice: 12000, sku: "KPS-LRG" },
+      ],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  const tooManyVariants = Array.from({ length: 31 }, (_, i) => ({
+    id: `v_${i}`,
+    name: `Var ${i}`,
+    price: 18000,
+    costPrice: 10000,
+    sku: "",
+  }));
+
+  await assertFails(
+    varRef.update({
+      variants: tooManyVariants,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

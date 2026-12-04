@@ -27,6 +27,16 @@ data class StoreProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class ProductVariant(
+    val id: String = "",
+    val name: String = "",
+    val price: Long = 0L,
+    val costPrice: Long = 0L,
+    val sku: String = "",
+)
+
+@Keep
+@IgnoreExtraProperties
 data class Product(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -41,11 +51,27 @@ data class Product(
     val trackStock: Boolean = true,
     val unit: String = "pcs",
     val sku: String = "",
+    val variants: List<ProductVariant> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val hasWholesalePricing: Boolean
         get() = wholesalePrice > 0L && wholesalePrice < price
+
+    val hasVariants: Boolean
+        get() = variants.isNotEmpty()
+
+    fun effectivePriceFor(variant: ProductVariant?): Long =
+        if (variant != null && variant.price > 0L) variant.price else price
+
+    fun effectiveCostPriceFor(variant: ProductVariant?): Long =
+        if (variant != null && variant.costPrice > 0L) variant.costPrice else costPrice
+
+    fun priceRange(): Pair<Long, Long> {
+        if (variants.isEmpty()) return price to price
+        val prices = variants.map { effectivePriceFor(it) }
+        return (prices.minOrNull() ?: price) to (prices.maxOrNull() ?: price)
+    }
 }
 
 @Keep
@@ -196,7 +222,15 @@ data class CartItem(
     val availableStock: Long,
     val discountAmount: Long = 0L,
     val costPrice: Long = 0L,
+    val variantId: String = "",
+    val variantName: String = "",
 ) {
+    val cartKey: String
+        get() = if (variantId.isNotBlank()) "${productId}__${variantId}" else productId
+
+    val displayName: String
+        get() = if (variantName.isNotBlank()) "$name ($variantName)" else name
+
     val wholesaleActive: Boolean
         get() = wholesalePrice > 0L && (forceWholesale || (wholesaleMinQty > 0L && quantity >= wholesaleMinQty))
 

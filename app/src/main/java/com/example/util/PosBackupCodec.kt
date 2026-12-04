@@ -11,6 +11,7 @@ import com.example.data.model.ExpenseCategory
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.data.model.SaleMode
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionItem
@@ -124,6 +125,15 @@ internal data class BackupStoreDto(
 )
 
 @Keep
+internal data class BackupProductVariantDto(
+    val id: String? = null,
+    val name: String? = null,
+    val price: Long? = null,
+    val costPrice: Long? = null,
+    val sku: String? = null,
+)
+
+@Keep
 internal data class BackupProductDto(
     val id: String? = null,
     val name: String? = null,
@@ -137,6 +147,7 @@ internal data class BackupProductDto(
     val trackStock: Boolean? = null,
     val unit: String? = null,
     val sku: String? = null,
+    val variants: List<BackupProductVariantDto>? = null,
     val createdAtMillis: Long? = null,
     val updatedAtMillis: Long? = null,
 )
@@ -246,6 +257,15 @@ object PosBackupCodec {
                     trackStock = p.trackStock,
                     unit = p.unit,
                     sku = p.sku,
+                    variants = p.variants.take(30).map { v ->
+                        BackupProductVariantDto(
+                            id = v.id,
+                            name = v.name,
+                            price = v.price,
+                            costPrice = v.costPrice,
+                            sku = v.sku,
+                        )
+                    }.takeIf { it.isNotEmpty() },
                     createdAtMillis = p.createdAt?.toDate()?.time ?: bundle.exportedAtMillis,
                     updatedAtMillis = p.updatedAt?.toDate()?.time ?: bundle.exportedAtMillis,
                 )
@@ -375,6 +395,17 @@ object PosBackupCodec {
                 trackStock = p.trackStock ?: true,
                 unit = p.unit.orEmpty().trim().ifBlank { "pcs" }.take(20),
                 sku = p.sku.orEmpty().trim().take(40),
+                variants = p.variants.orEmpty().take(30).mapIndexedNotNull { vIdx, v ->
+                    val vName = v.name.orEmpty().trim().take(40)
+                    if (vName.isEmpty()) return@mapIndexedNotNull null
+                    ProductVariant(
+                        id = v.id.orEmpty().trim().ifBlank { "var_${i}_$vIdx" }.take(64),
+                        name = vName,
+                        price = (v.price ?: 0L).coerceIn(0L, 1_000_000_000L),
+                        costPrice = (v.costPrice ?: 0L).coerceIn(0L, 1_000_000_000L),
+                        sku = v.sku.orEmpty().trim().take(40),
+                    )
+                },
                 createdAt = Timestamp(Date(createdAt)),
                 updatedAt = Timestamp(Date(updatedAt)),
             )

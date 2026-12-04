@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.data.model.StoreProfile
 import com.example.data.model.UiState
 import com.example.ui.components.CheckoutPanel
@@ -96,7 +98,7 @@ fun PosRegisterScreen(
     isSaving: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onCategorySelect: (String) -> Unit,
-    onAddToCart: (Product) -> Unit,
+    onAddToCart: (Product, ProductVariant?) -> Unit,
     onAddCustomItem: (String, Long, Long) -> Unit,
     onIncrementCartItem: (String) -> Unit,
     onDecrementCartItem: (String) -> Unit,
@@ -117,6 +119,7 @@ fun PosRegisterScreen(
 ) {
     var showCheckoutSheet by remember { mutableStateOf(false) }
     var showCustomItemDialog by remember { mutableStateOf(false) }
+    var variantPickerProduct by remember { mutableStateOf<Product?>(null) }
 
     val (discountAmount, taxAmount, totalAmount) = remember(cart, storeProfile) {
         onComputeTotals(cart, storeProfile)
@@ -124,6 +127,9 @@ fun PosRegisterScreen(
 
     if (showCheckoutSheet) {
         BackHandler { showCheckoutSheet = false }
+    }
+    if (variantPickerProduct != null) {
+        BackHandler { variantPickerProduct = null }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -259,12 +265,17 @@ fun PosRegisterScreen(
                                         val q = searchQuery.trim()
                                         val matchesQuery = q.isEmpty() ||
                                             p.name.contains(q, ignoreCase = true) ||
-                                            p.sku.contains(q, ignoreCase = true)
+                                            p.sku.contains(q, ignoreCase = true) ||
+                                            p.variants.any { v ->
+                                                v.name.contains(q, ignoreCase = true) ||
+                                                    v.sku.contains(q, ignoreCase = true)
+                                            }
                                         matchesCat && matchesQuery
                                     }
                                 }
                                 val cartQuantities = remember(cart.items) {
-                                    cart.items.associate { it.productId to it.quantity }
+                                    cart.items.groupBy { it.productId }
+                                        .mapValues { (_, list) -> list.sumOf { it.quantity } }
                                 }
 
                                 // Category Chips
@@ -318,7 +329,13 @@ fun PosRegisterScreen(
                                             PosProductCard(
                                                 product = product,
                                                 cartQty = cartQuantities[product.id] ?: 0L,
-                                                onClick = { onAddToCart(product) },
+                                                onClick = {
+                                                    if (product.hasVariants) {
+                                                        variantPickerProduct = product
+                                                    } else {
+                                                        onAddToCart(product, null)
+                                                    }
+                                                },
                                             )
                                         }
                                     }
@@ -475,6 +492,129 @@ fun PosRegisterScreen(
             onDismiss = { showCustomItemDialog = false },
         )
     }
+
+    val targetVariantProduct = variantPickerProduct
+    if (targetVariantProduct != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val cartQtyByVariantId = remember(cart.items, targetVariantProduct.id) {
+            cart.items
+                .filter { it.productId == targetVariantProduct.id }
+                .associate { it.variantId to it.quantity }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { variantPickerProduct = null },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "${stringResource(R.string.pos_choose_variant_title)} • ${targetVariantProduct.name}",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = if (targetVariantProduct.trackStock) {
+                        "Stok tersedia: ${targetVariantProduct.stock} ${targetVariantProduct.unit}"
+                    } else {
+                        "Stok tak terbatas"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    items(targetVariantProduct.variants, key = { it.id }) { variant ->
+                        val effectivePrice = targetVariantProduct.effectivePriceFor(variant)
+                        val varCartQty = cartQtyByVariantId[variant.id] ?: 0L
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (varCartQty > 0L) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (varCartQty > 0L) 1.5.dp else 1.dp,
+                                    color = if (varCartQty > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onAddToCart(targetVariantProduct, variant)
+                                    variantPickerProduct = null
+                                }
+                                .testTag("pick_variant_${variant.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = variant.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (varCartQty > 0L) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = CircleShape,
+                                            ) {
+                                                Text(
+                                                    text = "${varCartQty}x",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (variant.sku.isNotBlank()) {
+                                        Text(
+                                            text = "SKU: ${variant.sku}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = formatRupiah(effectivePrice),
+                                        style = MonoPriceStyle,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.AddShoppingCart,
+                                        contentDescription = "Tambah ${variant.name}",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -557,14 +697,34 @@ private fun PosProductCard(
                 modifier = Modifier.height(40.dp),
             )
 
+            if (product.hasVariants) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.products_variants_badge, product.variants.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom,
             ) {
+                val (minPrice, maxPrice) = product.priceRange()
+                val priceLabel = if (product.hasVariants && minPrice != maxPrice) {
+                    "${formatRupiah(minPrice)}+"
+                } else {
+                    formatRupiah(minPrice)
+                }
                 Column {
                     Text(
-                        text = formatRupiah(product.price),
+                        text = priceLabel,
                         style = MonoPriceStyle,
                         color = if (isOutOfStock) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                     )

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.data.model.StoreProfile
 import com.example.data.model.UiState
 import com.example.ui.components.CheckoutPanel
@@ -88,7 +91,7 @@ fun WholesaleScreen(
     storeProfile: StoreProfile,
     cart: CartUiState,
     isSaving: Boolean,
-    onAddWholesale: (Product, Long) -> Unit,
+    onAddWholesale: (Product, Long, ProductVariant?) -> Unit,
     onIncrementCartItem: (String) -> Unit,
     onDecrementCartItem: (String) -> Unit,
     onRemoveFromCart: (String) -> Unit,
@@ -108,7 +111,7 @@ fun WholesaleScreen(
     var search by remember { mutableStateOf("") }
     var onlyConfiguredWholesale by remember { mutableStateOf(true) }
     var showCheckoutSheet by remember { mutableStateOf(false) }
-    var bulkQtyProduct by remember { mutableStateOf<Product?>(null) }
+    var bulkRequest by remember { mutableStateOf<Pair<Product, Long?>?>(null) }
 
     val (discountAmount, taxAmount, totalAmount) = remember(cart, storeProfile) {
         onComputeTotals(cart, storeProfile)
@@ -258,12 +261,17 @@ fun WholesaleScreen(
                                         val matchesQuery = q.isEmpty() ||
                                             p.name.contains(q, ignoreCase = true) ||
                                             p.sku.contains(q, ignoreCase = true) ||
-                                            p.category.contains(q, ignoreCase = true)
+                                            p.category.contains(q, ignoreCase = true) ||
+                                            p.variants.any { v ->
+                                                v.name.contains(q, ignoreCase = true) ||
+                                                    v.sku.contains(q, ignoreCase = true)
+                                            }
                                         matchesMode && matchesQuery
                                     }
                                 }
                                 val cartQuantities = remember(cart.items) {
-                                    cart.items.associate { it.productId to it.quantity }
+                                    cart.items.groupBy { it.productId }
+                                        .mapValues { (_, list) -> list.sumOf { it.quantity } }
                                 }
 
                                 if (filtered.isEmpty()) {
@@ -291,10 +299,20 @@ fun WholesaleScreen(
                                                 cartQty = cartQuantities[product.id] ?: 0L,
                                                 onAddMinBundle = {
                                                     val qty = if (product.wholesaleMinQty > 0L) product.wholesaleMinQty else 5L
-                                                    onAddWholesale(product, qty)
+                                                    if (product.hasVariants) {
+                                                        bulkRequest = product to qty
+                                                    } else {
+                                                        onAddWholesale(product, qty, null)
+                                                    }
                                                 },
-                                                onAddTen = { onAddWholesale(product, 10L) },
-                                                onCustomBulk = { bulkQtyProduct = product },
+                                                onAddTen = {
+                                                    if (product.hasVariants) {
+                                                        bulkRequest = product to 10L
+                                                    } else {
+                                                        onAddWholesale(product, 10L, null)
+                                                    }
+                                                },
+                                                onCustomBulk = { bulkRequest = product to null },
                                             )
                                         }
                                     }
@@ -444,15 +462,16 @@ fun WholesaleScreen(
         }
     }
 
-    val targetBulk = bulkQtyProduct
+    val targetBulk = bulkRequest
     if (targetBulk != null) {
         BulkQuantityDialog(
-            product = targetBulk,
-            onConfirm = { qty ->
-                onAddWholesale(targetBulk, qty)
-                bulkQtyProduct = null
+            product = targetBulk.first,
+            initialQty = targetBulk.second,
+            onConfirm = { qty, variant ->
+                onAddWholesale(targetBulk.first, qty, variant)
+                bulkRequest = null
             },
-            onDismiss = { bulkQtyProduct = null },
+            onDismiss = { bulkRequest = null },
         )
     }
 }
@@ -558,6 +577,16 @@ private fun WholesaleProductCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            if (product.hasVariants) {
+                Text(
+                    text = "${product.variants.size} variasi: ${product.variants.take(4).joinToString(", ") { it.name }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -723,17 +752,24 @@ private fun EmptyWholesaleState(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BulkQuantityDialog(
     product: Product,
-    onConfirm: (Long) -> Unit,
+    initialQty: Long? = null,
+    onConfirm: (Long, ProductVariant?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val defaultQty = if (product.wholesaleMinQty > 0L) product.wholesaleMinQty else 5L
-    var qtyText by remember(product) { mutableStateOf(defaultQty.toString()) }
+    val defaultQty = initialQty ?: if (product.wholesaleMinQty > 0L) product.wholesaleMinQty else 5L
+    var qtyText by remember(product, initialQty) { mutableStateOf(defaultQty.toString()) }
+    var selectedVariant by remember(product) { mutableStateOf(product.variants.firstOrNull()) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    val unitPrice = if (product.wholesalePrice > 0L) product.wholesalePrice else product.price
+    val unitPrice = if (product.wholesalePrice > 0L) {
+        product.wholesalePrice
+    } else {
+        product.effectivePriceFor(selectedVariant)
+    }
     val parsedQty = qtyText.toLongOrNull() ?: 0L
 
     AlertDialog(
@@ -741,6 +777,26 @@ private fun BulkQuantityDialog(
         title = { Text("Order Grosir • ${product.name}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (product.hasVariants) {
+                    Text(
+                        text = stringResource(R.string.pos_choose_variant_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        product.variants.forEach { variant ->
+                            FilterChip(
+                                selected = selectedVariant?.id == variant.id,
+                                onClick = { selectedVariant = variant },
+                                label = { Text(variant.name) },
+                                modifier = Modifier.testTag("wholesale_variant_chip_${variant.id}"),
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "Harga grosir: ${formatRupiah(unitPrice)} / ${product.unit}",
                     style = MaterialTheme.typography.bodyMedium,
@@ -777,7 +833,7 @@ private fun BulkQuantityDialog(
                     if (qty == null || qty < 1L) {
                         errorText = "Masukkan jumlah minimal 1."
                     } else {
-                        onConfirm(qty)
+                        onConfirm(qty, selectedVariant)
                     }
                 }
             ) {

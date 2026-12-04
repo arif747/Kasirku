@@ -14,6 +14,7 @@ import com.example.data.model.Expense
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PosTransaction
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.data.model.SaleMode
 import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionStatus
@@ -160,15 +161,21 @@ class KasirViewModel(
         _selectedCategory.value = category
     }
 
-    fun addToCart(product: Product) {
-        addProductWithQty(product = product, qtyToAdd = 1L, forceWholesale = false)
+    fun addToCart(product: Product, variant: ProductVariant? = null) {
+        addProductWithQty(
+            product = product,
+            qtyToAdd = 1L,
+            forceWholesale = false,
+            variant = variant,
+        )
     }
 
-    fun addWholesaleToCart(product: Product, qtyToAdd: Long) {
+    fun addWholesaleToCart(product: Product, qtyToAdd: Long, variant: ProductVariant? = null) {
         addProductWithQty(
             product = product,
             qtyToAdd = qtyToAdd.coerceAtLeast(1L),
             forceWholesale = product.wholesalePrice > 0L,
+            variant = variant,
         )
     }
 
@@ -176,21 +183,31 @@ class KasirViewModel(
         product: Product,
         qtyToAdd: Long,
         forceWholesale: Boolean,
+        variant: ProductVariant? = null,
     ) {
         if (product.trackStock && product.stock <= 0L) {
             _statusMessage.value = "${product.name} sedang habis stoknya."
             return
         }
+        val cleanVariantId = variant?.id?.trim().orEmpty()
+        val cleanVariantName = variant?.name?.trim().orEmpty()
+        val targetCartKey = if (cleanVariantId.isNotBlank()) "${product.id}__${cleanVariantId}" else product.id
+        val effectiveRetailPrice = product.effectivePriceFor(variant)
+        val effectiveCostPrice = product.effectiveCostPriceFor(variant)
+
         _cartState.update { state ->
-            val existing = state.items.firstOrNull { it.productId == product.id }
+            val otherVariantsQty = state.items
+                .filter { it.productId == product.id && it.cartKey != targetCartKey }
+                .sumOf { it.quantity }
+            val existing = state.items.firstOrNull { it.cartKey == targetCartKey }
             val updatedItems = if (existing != null) {
                 val targetQty = existing.quantity + qtyToAdd
-                if (product.trackStock && targetQty > product.stock) {
+                if (product.trackStock && (otherVariantsQty + targetQty) > product.stock) {
                     _statusMessage.value = "Stok ${product.name} tersisa ${product.stock} ${product.unit}."
                     return@update state
                 }
                 state.items.map { item ->
-                    if (item.productId == product.id) {
+                    if (item.cartKey == targetCartKey) {
                         item.copy(
                             quantity = targetQty,
                             forceWholesale = item.forceWholesale || forceWholesale,
@@ -200,15 +217,15 @@ class KasirViewModel(
                     }
                 }
             } else {
-                if (product.trackStock && qtyToAdd > product.stock) {
+                if (product.trackStock && (otherVariantsQty + qtyToAdd) > product.stock) {
                     _statusMessage.value = "Stok ${product.name} tersisa ${product.stock} ${product.unit}."
                     return@update state
                 }
                 state.items + CartItem(
                     productId = product.id,
                     name = product.name,
-                    retailPrice = product.price,
-                    costPrice = product.costPrice,
+                    retailPrice = effectiveRetailPrice,
+                    costPrice = effectiveCostPrice,
                     wholesalePrice = product.wholesalePrice,
                     wholesaleMinQty = product.wholesaleMinQty,
                     wholesaleUnit = product.wholesaleUnit,
@@ -217,6 +234,8 @@ class KasirViewModel(
                     unit = product.unit,
                     trackStock = product.trackStock,
                     availableStock = product.stock,
+                    variantId = cleanVariantId,
+                    variantName = cleanVariantName,
                 )
             }
             val nextMode = if (forceWholesale || updatedItems.any { it.wholesaleActive }) {
@@ -250,11 +269,16 @@ class KasirViewModel(
         }
     }
 
-    fun incrementCartItem(productId: String) {
+    fun incrementCartItem(cartKey: String) {
         _cartState.update { state ->
+            val targetItem = state.items.firstOrNull { it.cartKey == cartKey || it.productId == cartKey }
+                ?: return@update state
+            val totalQtyForProduct = state.items
+                .filter { it.productId == targetItem.productId }
+                .sumOf { it.quantity }
             val updated = state.items.map { item ->
-                if (item.productId == productId) {
-                    if (item.trackStock && item.quantity >= item.availableStock) {
+                if (item.cartKey == targetItem.cartKey) {
+                    if (item.trackStock && totalQtyForProduct >= item.availableStock) {
                         _statusMessage.value = "Mencapai batas stok (${item.availableStock} ${item.unit})."
                         item
                     } else {
@@ -268,10 +292,10 @@ class KasirViewModel(
         }
     }
 
-    fun decrementCartItem(productId: String) {
+    fun decrementCartItem(cartKey: String) {
         _cartState.update { state ->
             val updated = state.items.mapNotNull { item ->
-                if (item.productId == productId) {
+                if (item.cartKey == cartKey || (cartKey == item.productId && item.variantId.isBlank())) {
                     if (item.quantity <= 1L) null else item.copy(quantity = item.quantity - 1L)
                 } else {
                     item
@@ -282,9 +306,11 @@ class KasirViewModel(
         }
     }
 
-    fun removeFromCart(productId: String) {
+    fun removeFromCart(cartKey: String) {
         _cartState.update { state ->
-            val updated = state.items.filterNot { it.productId == productId }
+            val updated = state.items.filterNot {
+                it.cartKey == cartKey || (cartKey == it.productId && it.variantId.isBlank())
+            }
             val nextMode = if (updated.isEmpty()) SaleMode.RETAIL else state.saleMode
             state.copy(items = updated, saleMode = nextMode)
         }
@@ -298,10 +324,10 @@ class KasirViewModel(
         _cartState.update { it.copy(discountAmount = amount.coerceAtLeast(0L)) }
     }
 
-    fun updateItemDiscount(productId: String, amount: Long) {
+    fun updateItemDiscount(cartKey: String, amount: Long) {
         _cartState.update { state ->
             val updated = state.items.map { item ->
-                if (item.productId == productId) {
+                if (item.cartKey == cartKey || (cartKey == item.productId && item.variantId.isBlank())) {
                     item.copy(discountAmount = amount.coerceIn(0L, item.subtotal))
                 } else {
                     item

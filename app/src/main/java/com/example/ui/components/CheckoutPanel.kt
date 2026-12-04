@@ -190,9 +190,9 @@ fun CheckoutPanel(
                 cart.items.forEach { item ->
                     CartItemRow(
                         item = item,
-                        onIncrement = { onIncrement(item.productId) },
-                        onDecrement = { onDecrement(item.productId) },
-                        onRemove = { onRemove(item.productId) },
+                        onIncrement = { onIncrement(item.cartKey) },
+                        onDecrement = { onDecrement(item.cartKey) },
+                        onRemove = { onRemove(item.cartKey) },
                         onEditDiscount = { editingDiscountItem = item },
                     )
                 }
@@ -499,7 +499,7 @@ fun CheckoutPanel(
 
     val targetDiscountItem = editingDiscountItem
     if (targetDiscountItem != null) {
-        var itemDiscText by remember(targetDiscountItem.productId) {
+        var itemDiscText by remember(targetDiscountItem.cartKey) {
             mutableStateOf(if (targetDiscountItem.discountAmount > 0L) targetDiscountItem.discountAmount.toString() else "")
         }
         AlertDialog(
@@ -508,7 +508,7 @@ fun CheckoutPanel(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "${targetDiscountItem.name} (${formatRupiah(targetDiscountItem.subtotal)})",
+                        text = "${targetDiscountItem.displayName} (${formatRupiah(targetDiscountItem.subtotal)})",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                     )
@@ -529,7 +529,7 @@ fun CheckoutPanel(
                 Button(
                     onClick = {
                         val amt = (itemDiscText.toLongOrNull() ?: 0L).coerceIn(0L, targetDiscountItem.subtotal)
-                        onItemDiscountChange(targetDiscountItem.productId, amt)
+                        onItemDiscountChange(targetDiscountItem.cartKey, amt)
                         editingDiscountItem = null
                     },
                     modifier = Modifier.testTag("confirm_item_discount_button"),
@@ -542,7 +542,7 @@ fun CheckoutPanel(
                     if (targetDiscountItem.discountAmount > 0L) {
                         TextButton(
                             onClick = {
-                                onItemDiscountChange(targetDiscountItem.productId, 0L)
+                                onItemDiscountChange(targetDiscountItem.cartKey, 0L)
                                 editingDiscountItem = null
                             }
                         ) {
@@ -591,6 +591,19 @@ private fun CartItemRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (item.variantName.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(4.dp),
+                        ) {
+                            Text(
+                                text = item.variantName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     if (item.wholesaleActive) {
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -613,7 +626,7 @@ private fun CartItemRow(
                 TextButton(
                     onClick = onEditDiscount,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-                    modifier = Modifier.testTag("cart_item_discount_${item.productId}"),
+                    modifier = Modifier.testTag("cart_item_discount_${item.cartKey}"),
                 ) {
                     Text(
                         text = if (item.effectiveDiscount > 0L) {

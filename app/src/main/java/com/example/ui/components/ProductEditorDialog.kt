@@ -16,10 +16,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -29,11 +31,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +54,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.data.model.Product
+import com.example.data.model.ProductVariant
 import com.example.util.CategoryPresetStore
+import com.example.util.formatRupiah
+import java.util.UUID
+
+private data class VariantDraft(
+    val id: String = "var_${UUID.randomUUID().toString().take(8)}",
+    val name: String = "",
+    val priceText: String = "",
+    val costPriceText: String = "",
+    val sku: String = "",
+)
+
+private val VARIANT_PRESETS = listOf(
+    "S / M / L / XL" to listOf("S", "M", "L", "XL"),
+    "Panas / Dingin" to listOf("Panas", "Dingin"),
+    "Regular / Large" to listOf("Regular", "Large"),
+    "Original / Pedas" to listOf("Original", "Pedas"),
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,6 +124,19 @@ fun ProductEditorDialog(
     var unit by remember(initialProduct) { mutableStateOf(initialProduct?.unit ?: "pcs") }
     var sku by remember(initialProduct) { mutableStateOf(initialProduct?.sku ?: "") }
     var trackStock by remember(initialProduct) { mutableStateOf(initialProduct?.trackStock ?: true) }
+    var variantDrafts by remember(initialProduct) {
+        mutableStateOf(
+            initialProduct?.variants.orEmpty().map { v ->
+                VariantDraft(
+                    id = v.id.ifBlank { "var_${UUID.randomUUID().toString().take(8)}" },
+                    name = v.name,
+                    priceText = if (v.price > 0L) v.price.toString() else "",
+                    costPriceText = if (v.costPrice > 0L) v.costPrice.toString() else "",
+                    sku = v.sku,
+                )
+            }
+        )
+    }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -395,6 +430,203 @@ fun ProductEditorDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.products_variants_section),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (variantDrafts.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.products_variants_badge, variantDrafts.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.products_variants_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    VARIANT_PRESETS.forEach { (label, presetNames) ->
+                        AssistChip(
+                            onClick = {
+                                val existingLower = variantDrafts.map { it.name.trim().lowercase() }.toSet()
+                                val additions = presetNames
+                                    .filter { it.lowercase() !in existingLower }
+                                    .take((30 - variantDrafts.size).coerceAtLeast(0))
+                                    .map { presetName -> VariantDraft(name = presetName) }
+                                if (additions.isNotEmpty()) {
+                                    variantDrafts = variantDrafts + additions
+                                    validationError = null
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("variant_preset_${label.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"),
+                        )
+                    }
+                }
+
+                variantDrafts.forEachIndexed { index, draft ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = draft.name,
+                                    onValueChange = { updatedName ->
+                                        variantDrafts = variantDrafts.toMutableList().also {
+                                            it[index] = draft.copy(name = updatedName.take(40))
+                                        }
+                                        validationError = null
+                                    },
+                                    label = { Text(stringResource(R.string.products_variant_name_label)) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("variant_name_input_$index"),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        variantDrafts = variantDrafts.toMutableList().also { it.removeAt(index) }
+                                        validationError = null
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("remove_variant_button_$index"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Hapus variasi ${draft.name.ifBlank { "#${index + 1}" }}",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = draft.priceText,
+                                    onValueChange = { raw ->
+                                        variantDrafts = variantDrafts.toMutableList().also {
+                                            it[index] = draft.copy(priceText = raw.filter(Char::isDigit).take(10))
+                                        }
+                                    },
+                                    label = { Text(stringResource(R.string.products_variant_price_label)) },
+                                    placeholder = {
+                                        Text(
+                                            if (parsedRetailForPreview > 0L) formatRupiah(parsedRetailForPreview) else "Ikut dasar",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    },
+                                    prefix = { Text("Rp ") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("variant_price_input_$index"),
+                                )
+                                OutlinedTextField(
+                                    value = draft.costPriceText,
+                                    onValueChange = { raw ->
+                                        variantDrafts = variantDrafts.toMutableList().also {
+                                            it[index] = draft.copy(costPriceText = raw.filter(Char::isDigit).take(10))
+                                        }
+                                    },
+                                    label = { Text(stringResource(R.string.products_variant_cost_label)) },
+                                    placeholder = {
+                                        Text(
+                                            if (parsedCostForPreview > 0L) formatRupiah(parsedCostForPreview) else "Ikut dasar",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    },
+                                    prefix = { Text("Rp ") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("variant_cost_input_$index"),
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = draft.sku,
+                                onValueChange = { raw ->
+                                    variantDrafts = variantDrafts.toMutableList().also {
+                                        it[index] = draft.copy(sku = raw.take(40))
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.products_variant_sku_label)) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("variant_sku_input_$index"),
+                            )
+                        }
+                    }
+                }
+
+                if (variantDrafts.size < 30) {
+                    OutlinedButton(
+                        onClick = {
+                            variantDrafts = variantDrafts + VariantDraft()
+                            validationError = null
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("add_variant_button"),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.products_variants_add))
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedTextField(
@@ -470,6 +702,19 @@ fun ProductEditorDialog(
                                 validationError = "Masukkan harga eceran yang valid."
                                 return@Button
                             }
+                            if (variantDrafts.any { it.name.trim().isEmpty() }) {
+                                validationError = "Isi nama untuk semua variasi atau hapus baris variasi yang kosong."
+                                return@Button
+                            }
+                            val cleanVariants = variantDrafts.take(30).map { draft ->
+                                ProductVariant(
+                                    id = draft.id.ifBlank { "var_${UUID.randomUUID().toString().take(8)}" },
+                                    name = draft.name.trim().take(40),
+                                    price = (draft.priceText.toLongOrNull() ?: 0L).coerceAtLeast(0L),
+                                    costPrice = (draft.costPriceText.toLongOrNull() ?: 0L).coerceAtLeast(0L),
+                                    sku = draft.sku.trim().take(40),
+                                )
+                            }
                             val result = (initialProduct ?: Product()).copy(
                                 name = cleanName,
                                 category = category.trim().ifBlank { "Umum" },
@@ -484,6 +729,7 @@ fun ProductEditorDialog(
                                 trackStock = trackStock,
                                 unit = unit.trim().ifBlank { "pcs" },
                                 sku = sku.trim(),
+                                variants = cleanVariants,
                             )
                             onSave(result)
                         },

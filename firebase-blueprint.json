@@ -104,6 +104,10 @@
           "type": "string",
           "description": "Optional SKU or barcode code."
         },
+        "variants": {
+          "type": "array",
+          "description": "Optional list of up to 30 product variations (id, name, price, costPrice, sku)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

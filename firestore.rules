@@ -53,6 +53,7 @@ service cloud.firestore {
              data.trackStock is bool &&
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
              data.sku is string && data.sku.size() <= 40 &&
+             (!('variants' in data) || (data.variants is list && data.variants.size() <= 30)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -116,7 +117,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(productId) &&
                          incoming().keys().hasAll(['userId', 'name', 'category', 'price', 'stock', 'trackStock', 'unit', 'sku', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'category', 'price', 'costPrice', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'category', 'price', 'costPrice', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'variants', 'createdAt', 'updatedAt']) &&
                          isValidProduct(incoming());
 
         allow update: if isOwner(userId) &&
@@ -124,8 +125,8 @@ service cloud.firestore {
                          isValidProduct(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt && (
-                           // Action: Edit product details (including cost price and wholesale tier)
-                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'costPrice', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'updatedAt']) ||
+                           // Action: Edit product details (including cost price, wholesale tier, and variants)
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'costPrice', 'wholesalePrice', 'wholesaleMinQty', 'wholesaleUnit', 'stock', 'trackStock', 'unit', 'sku', 'variants', 'updatedAt']) ||
                            // Action: Adjust stock during checkout or restock
                            incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedAt'])
                          );
