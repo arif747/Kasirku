@@ -3,7 +3,6 @@ package com.example.util
 import android.content.Context
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 
 object CategoryPresetStore {
 
@@ -18,9 +17,7 @@ object CategoryPresetStore {
         "Lainnya",
     )
 
-    private val moshi: Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val moshi: Moshi = Moshi.Builder().build()
 
     private val listType = Types.newParameterizedType(List::class.java, String::class.java)
     private val listAdapter = moshi.adapter<List<String>>(listType)

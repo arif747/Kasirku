@@ -17,8 +17,8 @@ import com.example.data.model.StoreProfile
 import com.example.data.model.TransactionItem
 import com.example.data.model.TransactionStatus
 import com.google.firebase.Timestamp
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -103,6 +103,7 @@ object BackupMetadataStore {
 }
 
 @Keep
+@JsonClass(generateAdapter = true)
 internal data class BackupPayloadDto(
     val schemaVersion: Int? = null,
     val appName: String? = null,
@@ -116,6 +117,7 @@ internal data class BackupPayloadDto(
 )
 
 @Keep
+@JsonClass(generateAdapter = true)
 internal data class BackupStoreDto(
     val storeName: String? = null,
     val address: String? = null,
@@ -125,6 +127,7 @@ internal data class BackupStoreDto(
 )
 
 @Keep
+@JsonClass(generateAdapter = true)
 internal data class BackupProductVariantDto(
     val id: String? = null,
     val name: String? = null,
@@ -134,6 +137,7 @@ internal data class BackupProductVariantDto(
 )
 
 @Keep
+@JsonClass(generateAdapter = true)
 internal data class BackupProductDto(
     val id: String? = null,
     val name: String? = null,
@@ -153,6 +157,7 @@ internal data class BackupProductDto(
 )
 
 @Keep
+@JsonClass(generateAdapter = true)
 internal data class BackupTransactionItemDto(
     val productId: String? = null,
     val name: String? = null,
@@ -164,6 +169,7 @@ internal data class BackupTransactionItemDto(
 )
 
 @Keep
+@JsonClass(generateAdapter = true)
 internal data class BackupTransactionDto(
     val id: String? = null,
     val receiptNumber: String? = null,
@@ -185,6 +191,7 @@ internal data class BackupTransactionDto(
 )
 
 @Keep
+@JsonClass(generateAdapter = true)
 internal data class BackupExpenseDto(
     val id: String? = null,
     val title: String? = null,
@@ -202,9 +209,7 @@ object PosBackupCodec {
     private val VALID_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
     private val fileNameDateFormat = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US)
 
-    private val moshi: Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val moshi: Moshi = Moshi.Builder().build()
 
     private val payloadAdapter = moshi.adapter(BackupPayloadDto::class.java).indent("  ")
 
