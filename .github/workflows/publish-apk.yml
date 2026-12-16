@@ -71,7 +71,7 @@ jobs:
       - name: Create GitHub Release and upload APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}
+          BASE_TAG: debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}
           APP_NAME: KasirKu
           APPLICATION_ID: com.arifraider.kasirku.rxmpaz
           APK_BYTES: ${{ steps.validate.outputs.apk_bytes }}
@@ -79,6 +79,8 @@ jobs:
           APK_SHA256: ${{ steps.validate.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          RELEASE_TAG="${BASE_TAG}-${SHORT_SHA}"
           RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
           DIRECT_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
 
@@ -96,13 +98,24 @@ jobs:
             "> Note: This is a debug-signed APK intended for testing and direct installation on compatible Android devices, not a Play Store production release build." \
             > "$NOTES_FILE"
 
-          gh release create "$RELEASE_TAG" \
-            "apk-distribution/app-debug.apk" \
-            "apk-distribution/app-debug.apk.sha256" \
-            --target "${GITHUB_SHA}" \
-            --latest \
-            --title "${APP_NAME} Debug APK (${RELEASE_TAG})" \
-            --notes-file "$NOTES_FILE"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              "apk-distribution/app-debug.apk" \
+              "apk-distribution/app-debug.apk.sha256" \
+              --clobber
+            gh release edit "$RELEASE_TAG" \
+              --latest \
+              --title "${APP_NAME} Debug APK (${RELEASE_TAG})" \
+              --notes-file "$NOTES_FILE"
+          else
+            gh release create "$RELEASE_TAG" \
+              "apk-distribution/app-debug.apk" \
+              "apk-distribution/app-debug.apk.sha256" \
+              --target "${GITHUB_SHA}" \
+              --latest \
+              --title "${APP_NAME} Debug APK (${RELEASE_TAG})" \
+              --notes-file "$NOTES_FILE"
+          fi
 
           {
             echo "## Debug APK Release Published"
