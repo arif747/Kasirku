@@ -35,11 +35,14 @@ import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
 import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private const val AD_TAG = "KasirAdMobBanner"
 private const val SAMPLE_TEST_APP_ID = "ca-app-pub-3940256099942544~3347511713"
 private const val SAMPLE_TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/9214589741"
+private val mobileAdsInitMutex = Mutex()
 
 fun resolveAdMobAppId(context: Context): String {
     return context.getString(R.string.admob_app_id).ifBlank { SAMPLE_TEST_APP_ID }
@@ -52,18 +55,20 @@ fun resolveAdMobBannerUnitId(context: Context): String {
 
 suspend fun ensureMobileAdsInitialized(context: Context) {
     withContext(Dispatchers.IO) {
-        runCatching {
-            if (!MobileAds.isInitialized) {
-                val appId = resolveAdMobAppId(context.applicationContext)
-                MobileAds.initialize(
-                    context.applicationContext,
-                    InitializationConfig.Builder(appId).build(),
-                ) {
-                    Log.d(AD_TAG, "MobileAds initialized cleanly.")
+        mobileAdsInitMutex.withLock {
+            runCatching {
+                if (!MobileAds.isInitialized) {
+                    val appId = resolveAdMobAppId(context.applicationContext)
+                    MobileAds.initialize(
+                        context.applicationContext,
+                        InitializationConfig.Builder(appId).build(),
+                    ) {
+                        Log.d(AD_TAG, "MobileAds initialized cleanly.")
+                    }
                 }
+            }.onFailure { err ->
+                Log.w(AD_TAG, "MobileAds initialization skipped", err)
             }
-        }.onFailure { err ->
-            Log.w(AD_TAG, "MobileAds initialization skipped", err)
         }
     }
 }
