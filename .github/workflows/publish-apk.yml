@@ -133,6 +133,53 @@ jobs:
             echo "rel_aab_sha256=${REL_AAB_SHA256}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Sign Release AAB (when release keystore secrets are configured)
+        id: sign_release_aab
+        if: steps.validate.outputs.has_rel_aab == 'true'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SIGNED="false"
+          SIGNED_BYTES=""
+          SIGNED_HUMAN=""
+          SIGNED_SHA256=""
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ]; then
+            KEYSTORE_FILE="$(mktemp --suffix=.jks)"
+            trap 'rm -f "$KEYSTORE_FILE"' EXIT
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+
+            ALIAS="${RELEASE_KEY_ALIAS:-upload}"
+            KEY_PASS="${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}"
+            cp "apk-distribution/app-release-unsigned.aab" "apk-distribution/app-release.aab"
+
+            jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$RELEASE_STORE_PASSWORD" \
+              -keypass "$KEY_PASS" \
+              "apk-distribution/app-release.aab" \
+              "$ALIAS"
+
+            jarsigner -verify "apk-distribution/app-release.aab"
+
+            SIGNED_SHA256="$(sha256sum "apk-distribution/app-release.aab" | awk '{print $1}')"
+            printf '%s  app-release.aab\n' "$SIGNED_SHA256" > "apk-distribution/app-release.aab.sha256"
+            SIGNED_BYTES="$(stat -c%s "apk-distribution/app-release.aab")"
+            SIGNED_HUMAN="$(du -h "apk-distribution/app-release.aab" | cut -f1)"
+            SIGNED="true"
+          fi
+
+          {
+            echo "signed=${SIGNED}"
+            echo "bytes=${SIGNED_BYTES}"
+            echo "human=${SIGNED_HUMAN}"
+            echo "sha256=${SIGNED_SHA256}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release and upload APK & AAB
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -150,6 +197,10 @@ jobs:
           REL_AAB_BYTES: ${{ steps.validate.outputs.rel_aab_bytes }}
           REL_AAB_HUMAN: ${{ steps.validate.outputs.rel_aab_human }}
           REL_AAB_SHA256: ${{ steps.validate.outputs.rel_aab_sha256 }}
+          HAS_SIGNED_REL_AAB: ${{ steps.sign_release_aab.outputs.signed }}
+          SIGNED_REL_AAB_BYTES: ${{ steps.sign_release_aab.outputs.bytes }}
+          SIGNED_REL_AAB_HUMAN: ${{ steps.sign_release_aab.outputs.human }}
+          SIGNED_REL_AAB_SHA256: ${{ steps.sign_release_aab.outputs.sha256 }}
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA:0:7}"
@@ -158,6 +209,7 @@ jobs:
           DIRECT_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
           DIRECT_AAB_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.aab"
           DIRECT_REL_AAB_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-release-unsigned.aab"
+          DIRECT_SIGNED_REL_AAB_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-release.aab"
 
           ASSETS=(
             "apk-distribution/app-debug.apk"
@@ -187,22 +239,31 @@ jobs:
               >> "$NOTES_FILE"
           fi
 
-          if [ "$HAS_REL_AAB" = "true" ]; then
+          if [ "$HAS_SIGNED_REL_AAB" = "true" ]; then
+            ASSETS+=(
+              "apk-distribution/app-release.aab"
+              "apk-distribution/app-release.aab.sha256"
+            )
+            printf '%s\n' \
+              "- **Release AAB (Signed) Size:** ${SIGNED_REL_AAB_HUMAN} (${SIGNED_REL_AAB_BYTES} bytes)" \
+              "- **Release AAB SHA-256:** \`${SIGNED_REL_AAB_SHA256}\`" \
+              "- **Direct Release AAB (Signed) Download:** ${DIRECT_SIGNED_REL_AAB_URL}" \
+              >> "$NOTES_FILE"
+          elif [ "$HAS_REL_AAB" = "true" ]; then
             ASSETS+=(
               "apk-distribution/app-release-unsigned.aab"
               "apk-distribution/app-release-unsigned.aab.sha256"
             )
             printf '%s\n' \
-              "- **Release AAB (Unsigned, R8-Optimized) Size:** ${REL_AAB_HUMAN} (${REL_AAB_BYTES} bytes)" \
+              "- **Release AAB (Unsigned) Size:** ${REL_AAB_HUMAN} (${REL_AAB_BYTES} bytes)" \
               "- **Release AAB SHA-256:** \`${REL_AAB_SHA256}\`" \
               "- **Direct Release AAB (Unsigned) Download:** ${DIRECT_REL_AAB_URL}" \
               >> "$NOTES_FILE"
+            printf '%s\n' \
+              "" \
+              "> Note: \`app-release-unsigned.aab\` must be signed with your upload keystore (\`jarsigner\`) or via GitHub Secrets (\`RELEASE_KEYSTORE_BASE64\`, \`RELEASE_STORE_PASSWORD\`, \`RELEASE_KEY_ALIAS\`, \`RELEASE_KEY_PASSWORD\`) before uploading to Google Play Console." \
+              >> "$NOTES_FILE"
           fi
-
-          printf '%s\n' \
-            "" \
-            "> Note: \`app-release-unsigned.aab\` is R8-shrunk/optimized and must be signed with your upload keystore (\`jarsigner\`) before uploading to Google Play Console." \
-            >> "$NOTES_FILE"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
@@ -235,7 +296,11 @@ jobs:
               echo "| Debug AAB SHA-256 | \`${AAB_SHA256}\` |"
               echo "| Direct Debug AAB URL | ${DIRECT_AAB_URL} |"
             fi
-            if [ "$HAS_REL_AAB" = "true" ]; then
+            if [ "$HAS_SIGNED_REL_AAB" = "true" ]; then
+              echo "| Release AAB (Signed) Size | ${SIGNED_REL_AAB_HUMAN} (${SIGNED_REL_AAB_BYTES} bytes) |"
+              echo "| Release AAB SHA-256 | \`${SIGNED_REL_AAB_SHA256}\` |"
+              echo "| Direct Release AAB URL | ${DIRECT_SIGNED_REL_AAB_URL} |"
+            elif [ "$HAS_REL_AAB" = "true" ]; then
               echo "| Release AAB (Unsigned) Size | ${REL_AAB_HUMAN} (${REL_AAB_BYTES} bytes) |"
               echo "| Release AAB SHA-256 | \`${REL_AAB_SHA256}\` |"
               echo "| Direct Release AAB URL | ${DIRECT_REL_AAB_URL} |"

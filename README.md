@@ -25,4 +25,17 @@ Repository ini dilengkapi workflow otomatis (`.github/workflows/publish-apk.yml`
 - **Application ID:** `com.arifraider.kasirku.rxmpaz`
 - **Unduhan Debug APK Terbaru:** `https://github.com/<username>/<repo>/releases/latest/download/app-debug.apk`
 - **Unduhan Debug AAB Terbaru:** `https://github.com/<username>/<repo>/releases/latest/download/app-debug.aab`
-- **Unduhan Release AAB (Unsigned, R8 Optimized):** `https://github.com/<username>/<repo>/releases/latest/download/app-release-unsigned.aab` *(perlu ditandatangani dengan upload keystore `.jks` sebelum diunggah ke Google Play Console)*
+- **Unduhan Release AAB (Unsigned / Signed):** `https://github.com/<username>/<repo>/releases/latest/download/app-release-unsigned.aab` (otomatis menjadi `app-release.aab` bertanda tangan jika **GitHub Secrets** sudah diisi)
+
+### Menandatangani Release AAB di GitHub Actions
+
+Demi keamanan, file keystore rilis (`*.jks` / `*.keystore`) diabaikan oleh `.gitignore` dan tidak disimpan di repositori. Untuk menghasilkan `app-release.aab` bertanda tangan otomatis di GitHub Releases:
+
+1. Buat upload keystore di perangkat Anda:
+   `keytool -genkey -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`
+2. Encode keystore ke base64 (mis. `base64 -w 0 my-upload-key.jks`).
+3. Tambahkan **Repository Secrets** di GitHub (**Settings → Secrets and variables → Actions**):
+   - `RELEASE_KEYSTORE_BASE64` — isi base64 keystore
+   - `RELEASE_STORE_PASSWORD` — password keystore
+   - `RELEASE_KEY_ALIAS` — alias key (default: `upload`)
+   - `RELEASE_KEY_PASSWORD` — password key
