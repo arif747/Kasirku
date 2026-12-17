@@ -18,9 +18,11 @@
 - **Kamera & Pemindaian:** CameraX, ML Kit Barcode Scanning & Text Recognition
 - **Serialisasi:** Moshi (KSP Codegen)
 
-## Rilis APK Debug (GitHub Releases)
+## Rilis APK & AAB (GitHub Releases)
 
-Repository ini dilengkapi workflow otomatis (`.github/workflows/publish-apk.yml`) untuk memvalidasi dan memublikasikan APK debug prebuilt ke halaman **GitHub Releases** setiap kali berkas distribusi di folder `apk-distribution/` diperbarui.
+Repository ini dilengkapi workflow otomatis (`.github/workflows/publish-apk.yml`) untuk memvalidasi dan memublikasikan APK serta AAB prebuilt ke halaman **GitHub Releases** setiap kali berkas distribusi di folder `apk-distribution/` diperbarui.
 
 - **Application ID:** `com.arifraider.kasirku.rxmpaz`
-- **Unduhan APK Terbaru:** `https://github.com/<username>/<repo>/releases/latest/download/app-debug.apk`
+- **Unduhan Debug APK Terbaru:** `https://github.com/<username>/<repo>/releases/latest/download/app-debug.apk`
+- **Unduhan Debug AAB Terbaru:** `https://github.com/<username>/<repo>/releases/latest/download/app-debug.aab`
+- **Unduhan Release AAB (Unsigned, R8 Optimized):** `https://github.com/<username>/<repo>/releases/latest/download/app-release-unsigned.aab` *(perlu ditandatangani dengan upload keystore `.jks` sebelum diunggah ke Google Play Console)*
